@@ -2,10 +2,16 @@
     // フォントの設定
     // "editor.fontFamily": "'Monoid', 'Rounded Mgen+ 1mn'",
     // "editor.fontFamily": "'VL Gothic'",
-    "editor.fontFamily": "'Juisee HWNF', 'Fluent Emoji Color'",
+    // "editor.fontFamily": "'Juisee HWNF', 'Fluent Emoji Color'",
+    "editor.fontFamily": "'Pending Mono HWNF', 'Pending Mono NF', 'Pending Mono HW'",
     "terminal.integrated.fontSize": 16,
     "editor.fontSize": 14,
     // --------------
+
+    // MARK: files
+    "files.associations": {
+        "LICENSE": "plaintext"
+    },
 
     // ---- workbench の設定 ----
     "workbench.editor.wrapTabs": true,

@@ -4,6 +4,8 @@
     - settings.json / keybindings.json を配布版で上書き
   以下をすべて同じフォルダに置き、install.bat から実行する。
     install.bat / install.ps1 / *.vsix（1つだけ。ファイル名は自由） / settings.json / keybindings.json
+    install_fonts.ps1 / fonts\（フォントの zip を置くフォルダ）
+  ※ install.bat は、このスクリプトの前に install_fonts.ps1（フォントのインストール）を実行する。
 
   ※ このファイルは「UTF-8 (BOM 付き)」で保存すること。
      BOM なしだと Windows PowerShell 5.1 が Shift-JIS として読み、日本語が化けて動かない。
@@ -29,7 +31,6 @@ function Write-Step {
 
 # ===== メイン処理 ==============================================================
 try {
-    Write-Log INFO "実行ユーザー : $env:USERNAME"
     Write-Log INFO "配布フォルダ : $PSScriptRoot"
 
     # ---- 1. 配布ファイルの確認（途中まで適用されるのを防ぐため、先にまとめて確認）
