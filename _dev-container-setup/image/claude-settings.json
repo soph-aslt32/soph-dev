@@ -3,7 +3,7 @@
   "statusLine": {
     "type": "command",
     "command": "bash /usr/local/share/dcs/statusline.sh",
-    "refreshInterval": 150
+    "refreshInterval": 30
   },
   "tui": "fullscreen"
 }
