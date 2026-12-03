@@ -311,11 +311,11 @@ function Assert-EnvResult($Result, [string]$What) {
     if ($Result.Code -eq 0) { return }
     if ($Result.Code -eq 3) {
         Stop-Sync '開発環境の /relay.git が bare リポジトリになっていません。' @(
-            'dev-container-setup の setup-wizard.cmd を起動して「開発環境の設定をやり直す」を選択し、LocalGit の設定をやり直してください（README の「LocalGit の同期」）。')
+            'dev-container-setup の setup-wizard.cmd を起動して「開発環境の設定をやり直す」を選択し、設定をやり直してください（README の「LocalGit の同期」）。')
     }
     if ($Result.Code -eq 4) {
         Stop-Sync '開発環境の /relay.git が空ではないので、新しく作れません。' @(
-            'dev-container-setup の setup-wizard.cmd を起動して「開発環境の設定をやり直す」を選択し、LocalGit の設定をやり直してください（README の「LocalGit の同期」）。')
+            'dev-container-setup の setup-wizard.cmd を起動して「開発環境の設定をやり直す」を選択し、設定をやり直してください（README の「LocalGit の同期」）。')
     }
     if ($Result.Code -eq 5) {
         Stop-Sync '開発環境のコンテナの作業フォルダ（DCS_WORKSPACE）が分かりません。' @(
@@ -360,7 +360,8 @@ function Test-Prerequisites {
 
     if (-not (Test-Path -LiteralPath $RepoPath -PathType Container)) {
         Stop-Sync "Windows 側のリポジトリが見つかりません: $RepoPath" @(
-            'リポジトリのフォルダを移動した場合は、元の場所に戻すか、setup-wizard.cmd を起動して「開発環境の設定をやり直す」を選択し、新しい場所を入力して同期スクリプトを作り直してください。')
+            'リポジトリのフォルダを移動した場合は、元の場所に戻してください。',
+            '別の場所や別のリポジトリで使うときは、setup-wizard.cmd で「開発環境を削除する」を選んで消してから、「新しい開発環境を作る」で作り直してください（同期していない変更は、先に元の場所で同期してください）。')
     }
     $bare = Invoke-Git @('rev-parse', '--is-bare-repository') -AllowFail
     if ($bare.Code -ne 0 -or $bare.Text.Trim() -ne 'true') {
@@ -709,7 +710,7 @@ function Invoke-Main {
         if ($src.Refs.Count -eq 0 -and $base.Refs.Count -gt 0) {
             if ($dir -eq 'ToWindows') {
                 Stop-Sync '開発環境の中のリポジトリが空になっています（このまま写すと、Windows 側のブランチとタグがすべて削除されます）。' @(
-                    '同じ名前で開発環境を作り直した場合は、dev-container-setup の setup-wizard.cmd を起動して「開発環境の設定をやり直す」を選択し、LocalGit の設定をやり直すと、Windows 側の内容が開発環境に写されます。',
+                    '同じ名前で開発環境を作り直した場合は、dev-container-setup の setup-wizard.cmd を起動して「開発環境の設定をやり直す」を選択し、設定をやり直すと、Windows 側の内容が開発環境に写されます。',
                     '本当にすべて削除したい場合は、Windows 側のリポジトリで削除してから同期してください。')
             }
             Stop-Sync 'Windows 側のリポジトリが空になっています（このまま写すと、開発環境の中のブランチとタグがすべて削除されます）。' @(

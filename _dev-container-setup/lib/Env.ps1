@@ -15,6 +15,19 @@ function Write-BaseFile([string]$Path, [string]$Text) {
     if ($r.Code -ne 0) { Stop-Setup "土台に $Path を書けませんでした（終了コード $($r.Code)）。" @($r.Error.Trim()) }
 }
 
+# 土台の env.json（D56）に書いた repo_path（Windows 側の bare リポジトリ）。env.json が無い（この版より前に作った開発環境）・
+# repo_path が無い（GitHub）ときは空文字列。env.json はコンテナにつないでいない場所にあり、Claude は書き換えられない
+function Get-EnvRepoPath([string]$Name) {
+    $p = Get-EnvPaths $Name
+    # bash に渡す文には " を書かない（$1 は空白を含まない決まったパス）。3: env.json が無い
+    $r = Invoke-InBase -User dcs -ArgList @('bash', '-c', 'test -e $1 || exit 3; cat -- $1', '_', $p.InfoFile) -CaptureError
+    if ($r.Code -eq 3) { return '' }
+    if ($r.Code -ne 0) { Stop-Setup "開発環境の情報（$($p.InfoFile)）を読めませんでした（終了コード $($r.Code)）。" @($r.Error.Trim()) }
+    $v = Get-PropertyValue (ConvertFrom-EnvInfoText $r.Text) 'repo_path'
+    if ($null -eq $v) { return '' }
+    return "$v"
+}
+
 # 開発環境のコンテナの中で、dev としてコマンドを実行する。{Code; Text; Error} を返す。
 # 先に devcontainer up（止まっていれば起動し、postStartCommand でファイアウォールを入れる）をしてから exec する。
 # up に失敗したときは、終了コード 125 で、up の出力の最後を Error に入れて返す。
@@ -38,8 +51,8 @@ function Invoke-InEnv {
     return (Invoke-InBase -User dcs -ArgList $argList -InputText $InputText -InputFile $InputFile -OutputFile $OutputFile -CaptureError:(-not $ShowError))
 }
 
-# 開発環境のフォルダ・注文書・allowed-domains.txt・ネットワークを用意する（あれば書き直す。ネットワークはあれば何もしない）。
-# $RepoName は、コンテナの中の作業フォルダ /workspaces/<リポジトリ名> の名前（D49）。
+# 開発環境のフォルダ・注文書・allowed-domains.txt・env.json・ネットワークを用意する（あれば書き直す。ネットワークはあれば何もしない）。
+# $RepoName は、コンテナの中の作業フォルダ /workspaces/<リポジトリ名> の名前（D49）。$RepoPath は LocalGit の repo_path（env.json に書く。D56）。
 # 土台のリモートの設定は書かない（D34a の直し。VERIFY.md の V14）
 function New-EnvFiles {
     param(
@@ -47,27 +60,30 @@ function New-EnvFiles {
         [Parameter(Mandatory = $true)][ValidateSet('GitHub', 'LocalGit')][string]$Mode,
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$RepoName,
         [string[]]$Domains = @(),
-        [string[]]$Extensions = @()
+        [string[]]$Extensions = @(),
+        [string]$RepoPath = ''
     )
     $p = Get-EnvPaths $Name
     $null = Get-EnvWorkspaceDir $RepoName   # 名前を先に確かめる
+    if ($Mode -eq 'LocalGit' -and -not $RepoPath) { Stop-Setup 'LocalGit の開発環境の repo_path が渡されていません。' @('ツールの不具合です。') }
     Write-Step "開発環境（$Name）のフォルダとネットワークを用意します"
     $dirs = @($p.Root, $p.Config, "$($p.Config)/.devcontainer", $p.Work)
     if ($Mode -eq 'LocalGit') { $dirs += $p.Relay }
     if ($script:DryRun) {
-        Write-DryRun "フォルダ $($dirs -join '、') を作り、$($p.DevcontainerJson) と $($p.DomainsFile) を書き、ネットワーク $($p.Network) を作る"
+        Write-DryRun "フォルダ $($dirs -join '、') を作り、$($p.DevcontainerJson)・$($p.DomainsFile)・$($p.InfoFile) を書き、ネットワーク $($p.Network) を作る"
         return
     }
     $r = Invoke-InBase -User dcs -ArgList (@('install', '-d', '-m', '755', '--') + $dirs) -CaptureError
     if ($r.Code -ne 0) { Stop-Setup "開発環境のフォルダ（$($p.Root)）を作れませんでした（終了コード $($r.Code)）。" @($r.Error.Trim()) }
     Write-BaseFile $p.DevcontainerJson (New-DevcontainerJson $Name $Mode $RepoName $Extensions)
     Write-BaseFile $p.DomainsFile (New-DomainsFileText $Domains)
+    Write-BaseFile $p.InfoFile (New-EnvInfoText $Mode $RepoPath)
     $n = Invoke-InBase -User dcs -ArgList @('docker', 'network', 'inspect', '--format', '{{.Name}}', $p.Network) -CaptureError
     if ($n.Code -ne 0) {
         $c = Invoke-InBase -User dcs -ArgList @('docker', 'network', 'create', '--ipv6=false', '--label', 'dcs=1', '--label', "dcs.env=$Name", $p.Network) -CaptureError
         if ($c.Code -ne 0) { Stop-Setup "ネットワーク $($p.Network) を作れませんでした（終了コード $($c.Code)）。" @($c.Error.Trim()) }
     }
-    Write-Ok "フォルダ（$($p.Root)）、注文書、allowed-domains.txt、ネットワーク（$($p.Network)）を用意しました。"
+    Write-Ok "フォルダ（$($p.Root)）、注文書、allowed-domains.txt、env.json、ネットワーク（$($p.Network)）を用意しました。"
 }
 
 # 開発環境のコンテナの ID（止まっているものを含む）。無ければ $null。2 つ以上あれば止める

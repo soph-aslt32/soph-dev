@@ -219,12 +219,15 @@ Describe 'LocalGit' -Tag Integration {
     It 'makes the env and copies the Windows repository into it (-Initialize)' {
         $null = Invoke-TestGit @('init', '-q', '--bare', '--initial-branch=main', $bare)
         Add-WinCommit 'init'
-        New-EnvFiles $lg 'LocalGit' 'r' @() @()
+        New-EnvFiles $lg 'LocalGit' 'r' @() @() -RepoPath $bare
         Start-EnvContainer $lg | Should Match '^[0-9a-f]{64}$'
         Test-EnvOutside $lg 'LocalGit' | Should Be $true
         Write-EnvScripts $lg 'LocalGit' $bare
         Invoke-Sync @('-Initialize') | Should Be 0
         (Invoke-InEnv $lg @('git', '-C', $ws, 'log', '-1', '--format=%s')).Text.Trim() | Should Be 'init'
+        # 土台の env.json に repo_path があり、最初の同期で Windows 側に同期の記録ができる（D56）
+        Get-EnvRepoPath $lg | Should Be $bare
+        Test-Path (Join-Path $bare "dcs-sync\$lg.txt") | Should Be $true
     }
     It 'copies a commit made in the container to Windows after y' {
         Add-EnvCommit 'from-env'
@@ -239,6 +242,11 @@ Describe 'LocalGit' -Tag Integration {
         Invoke-Sync @() "y`n" | Should Be 1
         Invoke-TestGit @("--git-dir=$bare", 'rev-parse', 'refs/heads/main') | Should Be $winBefore
         (Invoke-InEnv $lg @('git', '--git-dir=/relay.git', 'rev-parse', 'refs/heads/main')).Text.Trim() | Should Be $envBefore
+    }
+    # 削除で消す、Windows 側の同期の記録（D56。開発環境そのものは残す）
+    It 'removes the sync record of the env from the Windows repository' {
+        @(Remove-SyncRecord $lg (Get-EnvRepoPath $lg)).Count | Should BeGreaterThan 0
+        Test-Path (Join-Path $bare "dcs-sync\$lg.txt") | Should Be $false
     }
 }
 

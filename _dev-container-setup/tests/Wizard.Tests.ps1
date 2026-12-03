@@ -32,7 +32,8 @@ Describe 'Get-EnvRunningHints' {
 }
 Describe 'Get-DeleteDoneText' {
     It 'mentions the Windows repository only for LocalGit' {
-        Get-DeleteDoneText 'foo' $true | Should Match 'dcs-sync\\foo\.txt'
+        Get-DeleteDoneText 'foo' $true | Should Match 'LocalGit のリポジトリは残っています'
+        Get-DeleteDoneText 'foo' $true | Should Not Match 'dcs-sync'
         Get-DeleteDoneText 'foo' $false | Should Not Match 'LocalGit|dcs-sync'
         Get-DeleteDoneText 'foo' $false | Should Match '「foo」を削除しました'
     }
@@ -228,5 +229,250 @@ Describe 'Get-EnvVolumeNames' {
     It 'picks the volumes of the env, by name or by the VS Code label' {
         $v = "dcs-foo-claude `ndcs-foo-git `ndcs-food-claude `nvscode-state-config-aaa /home/dcs/envs/foo/config/.devcontainer/devcontainer.json`nvscode-state-config-bbb /home/dcs/envs/food/config/.devcontainer/devcontainer.json`nother `n"
         (Get-EnvVolumeNames 'foo' $v) -join '|' | Should Be 'dcs-foo-claude|dcs-foo-git|vscode-state-config-aaa'
+    }
+}
+# 土台の env.json（D56）を読む・書く
+Describe 'Get-EnvRepoPath' {
+    It 'reads repo_path from env.json on the base' {
+        Mock Invoke-InBase { [pscustomobject]@{ Code = 0; Text = "{`"repo_path`": `"C:\\r.git`"}"; Error = '' } }
+        Get-EnvRepoPath 'foo' | Should Be 'C:\r.git'
+    }
+    It 'returns empty when env.json is not there (an env made before env.json)' {
+        Mock Invoke-InBase { [pscustomobject]@{ Code = 3; Text = ''; Error = '' } }
+        Get-EnvRepoPath 'foo' | Should Be ''
+    }
+    It 'returns empty when env.json has no repo_path (GitHub)' {
+        Mock Invoke-InBase { [pscustomobject]@{ Code = 0; Text = '{}'; Error = '' } }
+        Get-EnvRepoPath 'foo' | Should Be ''
+    }
+    It 'stops when it cannot read env.json' {
+        Mock Invoke-InBase { [pscustomobject]@{ Code = 1; Text = ''; Error = 'denied' } }
+        { Get-EnvRepoPath 'foo' } | Should Throw 'env.json'
+    }
+}
+Describe 'New-EnvFiles (env.json)' {
+    It 'writes env.json with repo_path for LocalGit' {
+        $script:DryRun = $false
+        Mock Invoke-InBase { [pscustomobject]@{ Code = 0; Text = ''; Error = '' } }
+        Mock Write-BaseFile {}
+        Mock New-DevcontainerJson { '{}' }
+        Mock Write-Step {}
+        Mock Write-Ok {}
+        New-EnvFiles 'foo' 'LocalGit' 'r' -RepoPath 'C:\r.git'
+        Assert-MockCalled Write-BaseFile -Scope It -Times 1 -Exactly -ParameterFilter {
+            $Path -eq '/home/dcs/envs/foo/env.json' -and (ConvertFrom-EnvInfoText $Text).repo_path -eq 'C:\r.git' }
+    }
+    It 'stops before it changes anything when LocalGit has no repo_path' {
+        $script:DryRun = $false
+        Mock Invoke-InBase { [pscustomobject]@{ Code = 0; Text = ''; Error = '' } }
+        Mock Write-Step {}
+        { New-EnvFiles 'foo' 'LocalGit' 'r' } | Should Throw 'repo_path'
+        Assert-MockCalled Invoke-InBase -Scope It -Times 0 -Exactly
+    }
+}
+# 「やり直す」の LocalGit は repo_path を聞かず、土台の env.json から読む（D56。リポジトリを変えるときは、削除して作り直す）
+Describe 'Invoke-Redo (LocalGit)' {
+    Mock Read-Extensions { @() }
+    Mock Assert-DevcontainerTemplate {}
+    Mock Get-EnvNames { @('foo') }
+    Mock Read-EnvName { 'foo' }
+    Mock Assert-EnvNotRunning {}
+    Mock Test-EnvHasRelay { $true }
+    Mock Get-CurrentDomains { @() }
+    Mock Read-WizardLocalGit { throw 'asked' }
+    Mock Read-WizardDomains { @() }
+    Mock Show-Summary {}
+    Mock Read-WizardConfirm { 'y' }
+    Mock Copy-ToBase {}
+    Mock Build-DcsImage {}
+    Mock New-EnvFiles {}
+    Mock Remove-EnvContainer {}
+    Mock Start-EnvContainer { '' }
+    Mock Write-EnvScripts {}
+    Mock Invoke-SyncScript {}
+    Mock Test-Env { $true }
+    Mock Show-NextSteps {}
+    Mock Write-Step {}
+    Mock Write-Info {}
+    It 'uses repo_path from env.json, and does not ask it' {
+        $script:DryRun = $false
+        Mock Get-EnvRepoPath { 'C:\r.git' }
+        Mock ConvertFrom-LocalGitRepoPath { [pscustomobject]@{ RepoPath = 'C:\r.git'; RepoName = 'r'; Error = $null } }
+        Invoke-Redo
+        Assert-MockCalled Read-WizardLocalGit -Scope It -Times 0 -Exactly
+        Assert-MockCalled New-EnvFiles -Scope It -Times 1 -Exactly -ParameterFilter { $RepoPath -eq 'C:\r.git' -and $RepoName -eq 'r' }
+        Assert-MockCalled Write-EnvScripts -Scope It -Times 1 -Exactly -ParameterFilter { $RepoPath -eq 'C:\r.git' }
+    }
+    It 'stops before it asks or changes anything when env.json has no repo_path (an env the tool does not support)' {
+        $script:DryRun = $false
+        Mock Get-EnvRepoPath { '' }
+        { Invoke-Redo } | Should Throw 'サポート外'
+        Assert-MockCalled Read-WizardDomains -Scope It -Times 0 -Exactly
+        Assert-MockCalled Copy-ToBase -Scope It -Times 0 -Exactly
+    }
+    It 'stops before it asks or changes anything when the repository cannot be used, and tells to delete and create again' {
+        $script:DryRun = $false
+        Mock Get-EnvRepoPath { 'C:\gone.git' }
+        Mock ConvertFrom-LocalGitRepoPath { [pscustomobject]@{ RepoPath = 'C:\gone.git'; RepoName = 'gone'; Error = (New-InputError 'repo_path のフォルダが見つかりません: C:\gone.git') } }
+        $err = $null
+        try { Invoke-Redo } catch { $err = $_.Exception }
+        $err.Message | Should Match 'C:\\gone\.git'
+        (@($err.Data['Hint']) -join "`n") | Should Match '「開発環境を削除する」'
+        Assert-MockCalled Read-WizardDomains -Scope It -Times 0 -Exactly
+        Assert-MockCalled Copy-ToBase -Scope It -Times 0 -Exactly
+    }
+}
+# 削除で、Windows 側の同期の記録（dcs-sync\<名前>.txt）も消す（D56。記録が見つからないときは、何も言わない）
+Describe 'Remove-EnvSyncRecord' {
+    Mock Write-Note {}
+    Mock Write-Ok {}
+    # TestDrive に、bare リポジトリのフォルダの代わりのフォルダを作り、dcs-sync\foo.txt を置く
+    function New-RecordRepo([string]$Folder) {
+        $repo = Join-Path $TestDrive $Folder
+        $null = New-Item -ItemType Directory -Path (Join-Path $repo 'dcs-sync') -Force
+        [IO.File]::WriteAllText((Join-Path $repo 'dcs-sync\foo.txt'), 'x')
+        return $repo
+    }
+    It 'removes the record' {
+        $repo = New-RecordRepo 'r.git'
+        Remove-EnvSyncRecord 'foo' $repo
+        Test-Path (Join-Path $repo 'dcs-sync\foo.txt') | Should Be $false
+        Assert-MockCalled Write-Ok -Scope It -Times 1 -Exactly -ParameterFilter { $Text -match 'dcs-sync\\foo\.txt' }
+    }
+    # Pester 3.4 では、It の中のモックが Describe の終わりまで残るので、Remove-SyncRecord を置き換えるものは Context に分ける
+    Context 'when the record is not found' {
+        It 'does nothing and says nothing when there is no repo_path (GitHub, or an env the tool does not support)' {
+            { Remove-EnvSyncRecord 'foo' '' } | Should Not Throw
+            Assert-MockCalled Write-Ok -Scope It -Times 0 -Exactly
+            Assert-MockCalled Write-Note -Scope It -Times 0 -Exactly
+        }
+        It 'does nothing and says nothing when the repository folder is not found (Review Focus 4)' {
+            { Remove-EnvSyncRecord 'foo' (Join-Path $TestDrive 'gone.git') } | Should Not Throw
+            Assert-MockCalled Write-Ok -Scope It -Times 0 -Exactly
+            Assert-MockCalled Write-Note -Scope It -Times 0 -Exactly
+        }
+    }
+    Context 'when the record cannot be removed' {
+        Mock Remove-SyncRecord { throw 'locked' }
+        It 'stops with the paths to remove by hand, only the ones that are left (Review Focus 5)' {
+            $repo = New-RecordRepo 'locked.git'
+            $err = $null
+            try { Remove-EnvSyncRecord 'foo' $repo } catch { $err = $_.Exception }
+            $err.Message | Should Match '同期の記録を消せませんでした'
+            $hint = @($err.Data['Hint']) -join "`n"
+            $hint | Should Match 'dcs-sync\\foo\.txt'
+            $hint | Should Not Match 'foo\.txt\.tmp|foo\.bundle\.tmp'
+        }
+        It 'shows the dcs-sync folder when no record file is left (the folder could not be removed)' {
+            $repo = Join-Path $TestDrive 'emptied.git'
+            $null = New-Item -ItemType Directory -Path (Join-Path $repo 'dcs-sync') -Force
+            $err = $null
+            try { Remove-EnvSyncRecord 'foo' $repo } catch { $err = $_.Exception }
+            $hint = @($err.Data['Hint']) -join "`n"
+            $hint | Should Match ([regex]::Escape((Join-Path $repo 'dcs-sync')))
+            $hint | Should Not Match 'foo\.txt'
+        }
+    }
+}
+Describe 'Invoke-Delete (the sync record)' {
+    Mock Read-WizardValue { 'foo' }
+    Mock Get-EnvNames { @() }
+    Mock Assert-EnvNotRunning {}
+    Mock Get-EnvLeftoversNow { @() }
+    Mock Get-EnvScriptDir { Join-Path $TestDrive 'none' }
+    Mock Write-Step {}
+    Mock Write-Info {}
+    Mock Write-Note {}
+    Mock Write-Ok {}
+    Mock Write-DryRun {}
+    Mock Write-WizardQuestion {}
+    Mock Read-WizardLine { 'foo' }
+    Mock Test-EnvHasRelay { $true }
+    Mock Get-BaseText { '' }
+    Mock Get-VolumeText { '' }
+    It 'reads repo_path before it removes the env, and removes the record last' {
+        $script:DryRun = $false
+        $script:events = @()
+        Mock Get-EnvRepoPath { $script:events += 'read'; 'C:\r.git' }
+        Mock Invoke-BaseChange { $script:events += 'base' }
+        Mock Remove-EnvSyncRecord { $script:events += 'record' }
+        Invoke-Delete
+        $script:events -join ',' | Should Be 'read,base,record'
+        Assert-MockCalled Remove-EnvSyncRecord -Scope It -Times 1 -Exactly -ParameterFilter { $Name -eq 'foo' -and $RepoPath -eq 'C:\r.git' }
+    }
+    # 削除は、壊れた開発環境を片付ける出口なので、env.json を読めなくても止めない（記録の場所が分からないだけ）
+    It 'removes the env even when env.json cannot be read, and leaves the record' {
+        $script:DryRun = $false
+        Mock Get-EnvRepoPath { Stop-Setup 'env.json is broken' }
+        Mock Invoke-BaseChange {}
+        Mock Remove-EnvSyncRecord {}
+        { Invoke-Delete } | Should Not Throw
+        Assert-MockCalled Invoke-BaseChange -Scope It -Times 1 -Exactly
+        Assert-MockCalled Remove-EnvSyncRecord -Scope It -Times 1 -Exactly -ParameterFilter { $RepoPath -eq '' }
+    }
+    It 'does not remove the record in a dry run' {
+        Mock Get-EnvRepoPath { 'C:\r.git' }
+        Mock Remove-EnvSyncRecord {}
+        try {
+            $script:DryRun = $true
+            Invoke-Delete
+        } finally {
+            $script:DryRun = $false
+        }
+        Assert-MockCalled Remove-EnvSyncRecord -Scope It -Times 0 -Exactly
+    }
+    # ドライランの表示は、実際に消すもの（今ある記録のファイル）と同じにする
+    It 'does not mention the sync record in a dry run when the repository folder is not found' {
+        Mock Get-EnvRepoPath { Join-Path $TestDrive 'gone.git' }
+        try {
+            $script:DryRun = $true
+            Invoke-Delete
+        } finally {
+            $script:DryRun = $false
+        }
+        Assert-MockCalled Write-DryRun -Scope It -Times 1 -Exactly
+        Assert-MockCalled Write-DryRun -Scope It -Times 0 -Exactly -ParameterFilter { $Text -match '同期の記録' }
+    }
+    It 'shows the record files that exist in a dry run' {
+        $script:dryRepo = Join-Path $TestDrive 'dry.git'
+        $null = New-Item -ItemType Directory -Path (Join-Path $script:dryRepo 'dcs-sync') -Force
+        [IO.File]::WriteAllText((Join-Path $script:dryRepo 'dcs-sync\foo.txt'), 'x')
+        Mock Get-EnvRepoPath { $script:dryRepo }
+        try {
+            $script:DryRun = $true
+            Invoke-Delete
+        } finally {
+            $script:DryRun = $false
+        }
+        Assert-MockCalled Write-DryRun -Scope It -Times 1 -Exactly -ParameterFilter {
+            $Text -match [regex]::Escape((Join-Path $script:dryRepo 'dcs-sync\foo.txt')) -and $Text -notmatch 'など' }
+    }
+}
+# リポジトリのドライブが無い（外付けのドライブを外した、ドライブ文字が変わった）ときも、削除は最後まで進む（Review Focus 4）。
+# 上の Describe は Remove-EnvSyncRecord をモックにしているので、本物を使うために分ける
+Describe 'Invoke-Delete (the drive of the repository is gone)' {
+    Mock Read-WizardValue { 'foo' }
+    Mock Get-EnvNames { @() }
+    Mock Assert-EnvNotRunning {}
+    Mock Get-EnvLeftoversNow { @() }
+    Mock Get-EnvScriptDir { Join-Path $TestDrive 'none' }
+    Mock Write-Step {}
+    Mock Write-Info {}
+    Mock Write-Note {}
+    Mock Write-Ok {}
+    Mock Write-DryRun {}
+    Mock Write-WizardQuestion {}
+    Mock Read-WizardLine { 'foo' }
+    Mock Test-EnvHasRelay { $true }
+    Mock Get-BaseText { '' }
+    Mock Get-VolumeText { '' }
+    Mock Invoke-BaseChange {}
+    It 'removes the env when repo_path is on a drive that does not exist' {
+        $script:DryRun = $false
+        $letter = @([char[]](90..68) | Where-Object { -not (Test-Path -LiteralPath "$($_):\") }) | Select-Object -First 1
+        $script:goneRepo = "$($letter):\r.git"
+        Mock Get-EnvRepoPath { $script:goneRepo }
+        { Invoke-Delete } | Should Not Throw
+        Assert-MockCalled Invoke-BaseChange -Scope It -Times 1 -Exactly
     }
 }

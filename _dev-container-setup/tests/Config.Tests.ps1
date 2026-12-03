@@ -193,3 +193,21 @@ Describe 'Test-ContainerInspect' {
     It 'work mounted on /workspaces/..' { ($c.Mounts | Where-Object Source -eq '/home/dcs/envs/foo/work').Destination = '/workspaces/..'; @(Test-ContainerInspect $c $n 'foo' 'GitHub').Count | Should Not Be 0 }
     It 'capabilities without the CAP_ prefix' { $c.HostConfig.CapAdd = @('NET_ADMIN', 'NET_RAW'); @(Test-ContainerInspect $c $n 'foo' 'GitHub').Count | Should Be 0 }
 }
+# 土台の開発環境のフォルダの情報ファイル（env.json。D56）
+Describe 'env.json' {
+    It 'is in the env folder, outside config/, work/ and relay.git/' {
+        (Get-EnvPaths 'foo').InfoFile | Should Be '/home/dcs/envs/foo/env.json'
+    }
+    It 'keeps repo_path as it is (quotes, spaces, Japanese)' {
+        $p = "C:\x$([char]0x2019)y\it's 日本\a b.git"
+        (ConvertFrom-EnvInfoText (New-EnvInfoText 'LocalGit' $p)).repo_path | Should Be $p
+    }
+    It 'writes 2-space indented JSON with LF, ending with a newline' {
+        New-EnvInfoText 'LocalGit' 'C:\r.git' | Should Be "{`n  `"repo_path`": `"C:\\r.git`"`n}`n"
+    }
+    It 'has no repo_path for GitHub' { New-EnvInfoText 'GitHub' '' | Should Be "{}`n" }
+    It 'stops when the text is not one JSON object' {
+        { ConvertFrom-EnvInfoText '[1]' } | Should Throw 'env.json'
+        { ConvertFrom-EnvInfoText 'x' } | Should Throw 'env.json'
+    }
+}

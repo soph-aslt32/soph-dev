@@ -79,7 +79,6 @@
     "rust-analyzer.completion.autoimport.enable": false,
     // -------------------------
 
-    "terminal.integrated.defaultProfile.windows": "Command Prompt",
     "security.workspace.trust.untrustedFiles": "open",
     "editor.detectIndentation": false,
 
@@ -302,8 +301,11 @@
     "autoDocstring.docstringFormat": "numpy",
 
     // ----- ターミナル関係の設定 -----
+    // MARK: terminal
+    "terminal.integrated.defaultProfile.windows": "Command Prompt",
     "terminal.integrated.persistentSessionReviveProcess": "never",
     "terminal.integrated.mouseWheelScrollSensitivity": 0.5,
+    "terminal.integrated.rescaleOverlappingGlyphs": false,
     "powershell.integratedConsole.showOnStartup": false,
     "github.copilot.nextEditSuggestions.enabled": true,
 

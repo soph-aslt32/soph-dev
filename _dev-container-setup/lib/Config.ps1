@@ -22,6 +22,7 @@ function Get-EnvPaths([string]$Name) {
         Work             = "$root/work"
         Relay            = "$root/relay.git"
         DomainsFile      = "$root/allowed-domains.txt"
+        InfoFile         = "$root/env.json"
         ClaudeVolume     = "dcs-$Name-claude"
         GitVolume        = "dcs-$Name-git"
         Network          = "dcs-$Name"
@@ -262,6 +263,24 @@ function ConvertFrom-UpResultText([string]$Text) {
 function New-DomainsFileText([string[]]$Domains = @()) {
     $lines = @('# allowed_domains（dev-container-setup が書きます）') + @($Domains | Where-Object { $_ })
     return (($lines -join "`n") + "`n")
+}
+
+# 土台の開発環境の情報ファイル（env.json。D56）の中身。JSON のオブジェクト 1 つ（2 文字の字下げ・LF）で、あとで項目を足せる。
+# LocalGit は repo_path（Windows 側の bare リポジトリ）を持つ。モードは書かない（relay.git の有無で決める。Get-EnvMode）
+function New-EnvInfoText([string]$Mode, [string]$RepoPath) {
+    $info = [ordered]@{}
+    if ($Mode -eq 'LocalGit') { $info['repo_path'] = $RepoPath }
+    return ((ConvertTo-JsonText $info) + "`n")
+}
+
+# env.json の中身を読む。JSON のオブジェクト 1 つでなければ止める
+function ConvertFrom-EnvInfoText([string]$Text) {
+    $info = $null
+    try { $info = ConvertFrom-Json -InputObject $Text } catch { $info = $null }
+    if ($info -isnot [System.Management.Automation.PSCustomObject]) {
+        Stop-Setup '開発環境の情報（env.json）が、JSON のオブジェクトの形ではありません。' @('土台の開発環境のフォルダの env.json を確かめてください。')
+    }
+    return $info
 }
 
 # オブジェクトのプロパティの値（無ければ $null。StrictMode でも落ちないように）

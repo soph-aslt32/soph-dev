@@ -62,9 +62,9 @@ function Get-UpdateEnvStepText([string]$Name, [int]$Index, [int]$Count) {
     return "開発環境（$Name）のコンテナを作り直します（$Index/$Count）"
 }
 
-# 削除が終わったときの表示。Windows 側に残るもの（LocalGit のリポジトリと同期の記録）は、LocalGit のときだけ伝える
+# 削除が終わったときの表示。Windows 側に残るもの（LocalGit のリポジトリ）は、LocalGit のときだけ伝える
 function Get-DeleteDoneText([string]$Name, [bool]$LocalGit) {
-    if ($LocalGit) { return "開発環境「$Name」を削除しました（Windows 側の LocalGit のリポジトリと、その中の dcs-sync\$Name.txt は残っています）。" }
+    if ($LocalGit) { return "開発環境「$Name」を削除しました（Windows 側の LocalGit のリポジトリは残っています）。" }
     return "開発環境「$Name」を削除しました。"
 }
 
@@ -246,9 +246,9 @@ function Read-WizardGitHub([string]$RepoUrl, [string]$DefaultName = '', [string]
     return [pscustomobject]@{ UserName = $userName; UserEmail = $email; PatSecure = $pat; RepoUrl = $repo.RepoUrl; RepoName = $repo.RepoName }
 }
 
-function Read-WizardLocalGit([string]$Default = '') {
+function Read-WizardLocalGit {
     Write-Step 'LocalGit の設定を入力します'
-    $path = Read-WizardValue -Title 'repo_path（Windows 側の bare リポジトリのフォルダ）' -Default $Default -Help @(
+    $path = Read-WizardValue -Title 'repo_path（Windows 側の bare リポジトリのフォルダ）' -Help @(
         'HEAD・config・objects・refs などが直接入っているフォルダを、ドライブ名から入力します（例: C:\repos\foo.git）。',
         'コンテナの中の作業フォルダの名前は、フォルダ名（末尾の .git を除く）になります（/workspaces/<名前>）。') -Validate {
         param($v) (ConvertFrom-LocalGitRepoPath $v).Error }
@@ -333,6 +333,22 @@ function Invoke-SyncScript([string]$Name, [string[]]$SyncArgs) {
     }
 }
 
+# 削除で、Windows 側のリポジトリの中の同期の記録（dcs-sync\<名前>.txt と一時ファイル）を消す（D56）。
+# repo_path が無い（GitHub、サポート外の開発環境）・リポジトリのフォルダが無い・記録が無いときは、何も言わずに戻る。
+# 消せないときは、その時点で残っているもの（記録が残っていなければ、空にならなかった dcs-sync のフォルダ）を案内する
+function Remove-EnvSyncRecord([string]$Name, [string]$RepoPath) {
+    try {
+        $removed = @(Remove-SyncRecord $Name $RepoPath)
+    } catch {
+        $left = @(Get-ExistingSyncRecordFiles $Name $RepoPath)
+        if ($left.Count -eq 0) { $left = @(Join-Path $RepoPath 'dcs-sync') }
+        Stop-Setup "Windows 側の同期の記録を消せませんでした（開発環境「$Name」のほかのものは消しました）。" @(
+            "次のものを手で消してください: $($left -join '、')",
+            (Format-Safe $_.Exception.Message))
+    }
+    if ($removed.Count -gt 0) { Write-Ok "Windows 側の同期の記録を消しました: $($removed -join '、')" }
+}
+
 # 外と中から検証する。合格なら $true
 function Test-Env([string]$Name, [string]$Mode) {
     $outside = Test-EnvOutside $Name $Mode
@@ -409,7 +425,9 @@ function Invoke-Create([string]$BaseState) {
     Build-DcsImage
     # ここから先で止まると、作りかけの開発環境が土台に残る（もう一度「作る」を選ぶと、残りがあって止まる。M4）
     try {
-        New-EnvFiles $name $mode $repoName $domains $extensions
+        $repoPath = ''
+        if ($null -ne $lg) { $repoPath = $lg.RepoPath }
+        New-EnvFiles $name $mode $repoName $domains $extensions -RepoPath $repoPath
         $null = Start-EnvContainer $name
         if ($mode -eq 'GitHub') { Invoke-GitHubSetup $name $gh }
         if ($mode -eq 'LocalGit') { Write-EnvScripts $name $mode $lg.RepoPath; Invoke-SyncScript $name @('-Initialize') }
@@ -441,6 +459,7 @@ function Invoke-Redo {
     $current = @(Get-CurrentDomains $name)
     $gh = $null
     $lg = $null
+    $repoPath = ''   # LocalGit の repo_path（env.json に書き直す値。GitHub は空）
     $repoUrl = ''
     $repo = $null
     if ($mode -eq 'GitHub') {
@@ -450,6 +469,21 @@ function Invoke-Redo {
         if ($repoUrl -and $null -ne (ConvertFrom-GitHubRepoUrl $repoUrl).Error) {
             Stop-Setup "作業フォルダのリポジトリの origin（$repoUrl）が、GitHub の https の URL ではありません。" @('作業フォルダの中身を確かめてください。', '何も変更していません。')
         }
+    } else {
+        # repo_path は聞かず、土台の env.json から読む（別のリポジトリには変えられない。変えるときは、削除して作り直す。D56）
+        $saved = Get-EnvRepoPath $name
+        if (-not $saved) {
+            Stop-Setup "開発環境「$name」には repo_path の記録（$((Get-EnvPaths $name).InfoFile)）が無いので、やり直せません（サポート外の開発環境です。この版より前のツールで作ったものなど）。" @(
+                '何も変更していません。')
+        }
+        $lg = ConvertFrom-LocalGitRepoPath $saved
+        if ($null -ne $lg.Error) {
+            Stop-Setup "開発環境「$name」の Windows 側のリポジトリ（$saved）を使えません: $($lg.Error.Message)" @(
+                'リポジトリのフォルダを移したときは、元の場所に戻してください。',
+                '別の場所や別のリポジトリにするときは、「開発環境を削除する」で消してから、「新しい開発環境を作る」で作り直してください（README の 7 章）。',
+                '何も変更していません。')
+        }
+        $repoPath = $lg.RepoPath
     }
     while ($true) {
         if ($mode -eq 'GitHub') {
@@ -470,7 +504,7 @@ function Invoke-Redo {
                 $repoName = (ConvertFrom-GitHubRepoUrl $repoUrl).RepoName
             }
         } else {
-            $lg = Read-WizardLocalGit (Get-PreviousRepoPath $name)
+            Write-Info "同期するリポジトリ: $($lg.RepoPath)（変えられません。別のリポジトリにするときは、削除して作り直します）"
             $repoName = $lg.RepoName
         }
         $domains = @(Read-WizardDomains $current)
@@ -483,7 +517,7 @@ function Invoke-Redo {
 
     Copy-ToBase
     Build-DcsImage
-    New-EnvFiles $name $mode $repoName $domains $extensions
+    New-EnvFiles $name $mode $repoName $domains $extensions -RepoPath $repoPath
     # 注文書を書き直したので、コンテナを作り直す（devcontainer up は、名札の合う古いコンテナをそのまま使うため）
     Remove-EnvContainer $name
     $null = Start-EnvContainer $name
@@ -509,9 +543,14 @@ function Invoke-Delete {
     Assert-EnvNotRunning @($name)
     $left = @(Get-EnvLeftoversNow $name)
     $winDir = Get-EnvScriptDir $name
+    # 同期の記録の場所は、土台のフォルダ（env.json）を消す前に読む（D56）。削除は壊れた開発環境を片付ける出口なので、
+    # env.json を読めなくても止めない（記録の場所が分からないだけ。記録は残る）
+    $repoPath = ''
+    try { $repoPath = Get-EnvRepoPath $name } catch { $repoPath = '' }
     Write-Step "開発環境「$name」の次のものを消します"
     foreach ($l in $left) { Write-Info "- $l" }
     if (Test-Path -LiteralPath $winDir) { Write-Info "- Windows 側のスクリプトのフォルダ $winDir" }
+    foreach ($f in @(Get-ExistingSyncRecordFiles $name $repoPath)) { Write-Info "- Windows 側の同期の記録 $f" }
     Write-Note 'コンテナの中の作業フォルダ（work/）の、push や同期をしていない変更も消えます。Claude Code の会話の履歴とログイン、PAT も消えます。'
     Write-WizardQuestion '確かめのため、開発環境の名前をもう一度入力してください（違う文字なら中止します）'
     $again = Read-WizardLine
@@ -521,7 +560,9 @@ function Invoke-Delete {
     $p = Get-EnvPaths $name
     $isLocalGit = Test-EnvHasRelay $name   # 消す前に見る（relay.git があれば LocalGit）
     if ($script:DryRun) {
-        Write-DryRun "コンテナ（dcs.env=$name）、ボリューム、ネットワーク $($p.Network)、$($p.Root)、$winDir を消す"
+        $record = @(Get-ExistingSyncRecordFiles $name $repoPath) -join '、'
+        if ($record) { $record = "、Windows 側の同期の記録（$record）" }
+        Write-DryRun "コンテナ（dcs.env=$name）、ボリューム、ネットワーク $($p.Network)、$($p.Root)、$winDir$record を消す"
         Write-Ok 'ドライランが終わりました。何も変更していません。'
         return
     }
@@ -539,6 +580,7 @@ function Invoke-Delete {
     if ($rest.Count -gt 0) {
         Stop-Setup "消しきれなかったものがあります: $($rest -join '、')" @('もう一度「開発環境を削除する」を選んでください。')
     }
+    Remove-EnvSyncRecord $name $repoPath
     Write-Ok (Get-DeleteDoneText $name $isLocalGit)
 }
 

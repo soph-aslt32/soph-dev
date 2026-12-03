@@ -114,23 +114,27 @@ function Write-EnvScripts([string]$EnvName, [string]$Mode, [string]$RepoPath) {
     Write-Ok "同期スクリプトを作りました: $name.ps1、$name.cmd"
 }
 
-# 前回この開発環境のために作った同期スクリプト（envs\<名前>\Sync-<名前>.ps1）に書かれている、Windows 側の bare リポジトリの場所。
-# 無い・読めないときは空文字列（やり直しのときの既定値に使うだけ）。PowerShell の構文解析で、$RepoPath = '...' の値を読む
-function Get-PreviousRepoPath([string]$EnvName) {
-    $ps1 = Join-Path (Get-EnvScriptDir $EnvName) "Sync-$EnvName.ps1"
-    if (-not (Test-Path -LiteralPath $ps1 -PathType Leaf)) { return '' }
-    try {
-        $errors = $null
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($ps1, [ref]$null, [ref]$errors)
-    } catch {
-        return ''
-    }
-    $a = $ast.Find({
-        param($n)
-        $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$RepoPath'
-    }, $true)
-    if ($null -eq $a -or $a.Right -isnot [System.Management.Automation.Language.CommandExpressionAst]) { return '' }
-    $v = $a.Right.Expression
-    if ($v -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { return '' }
-    return $v.Value
+# 同期スクリプトが Windows 側の bare リポジトリの中に書くファイル（D56。削除のときに消す）。名前は、ひな形の
+# $BaseFile（前回の同期の記録）、Save-Base の一時ファイル、New-TempFile（bundle の一時ファイル）と同じ
+function Get-SyncRecordFiles([string]$EnvName, [string]$RepoPath) {
+    $d = Join-Path $RepoPath 'dcs-sync'
+    return @((Join-Path $d "$EnvName.txt"), (Join-Path $d "$EnvName.txt.tmp"), (Join-Path $d "$EnvName.bundle.tmp"))
+}
+
+# その開発環境の同期の記録のうち、今あるファイル。repo_path が空・リポジトリのフォルダ（かドライブ）が無いときは空
+# （無いドライブだと Join-Path が止まるので、フォルダを先に確かめる）。削除の一覧・ドライラン・消す処理・失敗の案内で使う
+function Get-ExistingSyncRecordFiles([string]$EnvName, [string]$RepoPath) {
+    if (-not $RepoPath -or -not (Test-Path -LiteralPath $RepoPath -PathType Container)) { return @() }
+    return @(Get-SyncRecordFiles $EnvName $RepoPath | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+}
+
+# その開発環境の同期の記録を消し、消したファイルを返す。dcs-sync が空になったら、フォルダも消す
+# （同じリポジトリを使う、ほかの開発環境の記録は消さない）。消せないときは、例外のまま返す
+function Remove-SyncRecord([string]$EnvName, [string]$RepoPath) {
+    $files = @(Get-ExistingSyncRecordFiles $EnvName $RepoPath)
+    if ($files.Count -eq 0) { return @() }
+    foreach ($f in $files) { Remove-Item -LiteralPath $f -Force }
+    $d = Join-Path $RepoPath 'dcs-sync'
+    if (@(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) { Remove-Item -LiteralPath $d -Force }
+    return $files
 }

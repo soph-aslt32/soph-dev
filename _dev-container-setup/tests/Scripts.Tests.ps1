@@ -31,6 +31,11 @@ Describe 'New-SyncScriptText' {
         $t | Should Match ([regex]::Escape('git clone -q -- "$repo" "$proj"') + '\r?\n\s*' + [regex]::Escape('printf ''%s\n'' "$proj"'))
         $t | Should Not Match ([regex]::Escape('（/workspaces/<リポジトリ名>）に clone してあります'))
     }
+    # リポジトリを変える（別の場所・別のリポジトリにする）のは、削除して作り直す（D56）
+    It 'tells to delete and create the env again to use another place or repository' {
+        $t | Should Match '「開発環境を削除する」'
+        $t | Should Not Match '新しい場所を入力'
+    }
 }
 Describe 'Sync functions' {
     BeforeAll { $f = "$TestDrive\s.ps1"; [IO.File]::WriteAllText($f, (New-SyncScriptText 'foo' 'C:\r.git' 'x'), (New-Object Text.UTF8Encoding($true))); . $f }
@@ -154,10 +159,10 @@ public static class FakeCode {
         Test-Path (Join-Path $noExe 'cli-called.txt') | Should Be $false
     }
 }
-Describe 'Write-EnvScripts and Get-PreviousRepoPath' {
+Describe 'Write-EnvScripts' {
     $savedRoot = $script:ToolRoot
     $repo = "C:\x$([char]0x2019)y\it's\r.git"
-    It 'writes Code (ASCII, CRLF), and for LocalGit Sync .ps1 (UTF-8 BOM, CRLF) and .cmd, and reads the repo path back' {
+    It 'writes Code (ASCII, CRLF), and for LocalGit Sync .ps1 (UTF-8 BOM, CRLF) and .cmd' {
         try {
             # テンプレートはツールのフォルダから読み、書く先だけを TestDrive にする
             Copy-Item -Recurse -LiteralPath (Join-Path $savedRoot 'templates') -Destination $TestDrive
@@ -171,8 +176,6 @@ Describe 'Write-EnvScripts and Get-PreviousRepoPath' {
             ($ps1[0] -eq 0xEF -and $ps1[1] -eq 0xBB -and $ps1[2] -eq 0xBF) | Should Be $true
             [regex]::Matches([Text.Encoding]::UTF8.GetString($ps1), "(?<!`r)`n").Count | Should Be 0
             [IO.File]::ReadAllText((Join-Path $dir 'Sync-foo.cmd')) | Should Match 'Sync-foo\.ps1'
-            Get-PreviousRepoPath 'foo' | Should Be $repo
-            Get-PreviousRepoPath 'bar' | Should Be ''
         } finally {
             $script:ToolRoot = $savedRoot
         }
@@ -196,5 +199,64 @@ Describe 'Write-EnvScripts and Get-PreviousRepoPath' {
         } finally {
             $script:ToolRoot = $savedRoot
         }
+    }
+}
+# 削除で消す同期の記録のファイルの名前は、同期スクリプトのひな形と同じでなければならない（D56）
+Describe 'Get-SyncRecordFiles' {
+    BeforeAll {
+        $repo = Join-Path $TestDrive 'r.git'
+        $null = New-Item -ItemType Directory -Path $repo
+        $f = "$TestDrive\s.ps1"
+        [IO.File]::WriteAllText($f, (New-SyncScriptText 'foo' $repo 'x'), (New-Object Text.UTF8Encoding($true)))
+        . $f
+    }
+    It 'names the same files as the sync script (the record, and the temporary files of Save-Base and New-TempFile)' {
+        $files = @(Get-SyncRecordFiles 'foo' $repo)
+        $files.Count | Should Be 3
+        $files[0] | Should Be $BaseFile
+        $files[1] | Should Be "$BaseFile.tmp"
+        $files[2] | Should Be (New-TempFile)
+    }
+}
+Describe 'Remove-SyncRecord' {
+    # TestDrive に、bare リポジトリのフォルダの代わりのフォルダを作り、dcs-sync にファイルを置く
+    function New-RecordRepo([string]$Folder, [string[]]$Files) {
+        $repo = Join-Path $TestDrive $Folder
+        $d = Join-Path $repo 'dcs-sync'
+        $null = New-Item -ItemType Directory -Path $d -Force
+        foreach ($n in $Files) { [IO.File]::WriteAllText((Join-Path $d $n), 'x') }
+        return $repo
+    }
+    It 'removes the record and the temporary files of the env, and the empty dcs-sync folder' {
+        $repo = New-RecordRepo 'a.git' @('foo.txt', 'foo.txt.tmp', 'foo.bundle.tmp')
+        @(Remove-SyncRecord 'foo' $repo).Count | Should Be 3
+        Test-Path (Join-Path $repo 'dcs-sync') | Should Be $false
+        Test-Path $repo | Should Be $true
+    }
+    It 'keeps the dcs-sync folder and the record of another env that uses the same repository' {
+        $repo = New-RecordRepo 'b.git' @('foo.txt', 'bar.txt')
+        @(Remove-SyncRecord 'foo' $repo) -join '|' | Should Be (Join-Path $repo 'dcs-sync\foo.txt')
+        Test-Path (Join-Path $repo 'dcs-sync\bar.txt') | Should Be $true
+    }
+    It 'does nothing when there is no dcs-sync folder' {
+        $repo = Join-Path $TestDrive 'c.git'
+        $null = New-Item -ItemType Directory -Path $repo
+        @(Remove-SyncRecord 'foo' $repo).Count | Should Be 0
+    }
+}
+# 削除の一覧・ドライラン・消す処理・失敗の案内が使う「今ある記録のファイル」（同じ条件を 1 か所にまとめる）
+Describe 'Get-ExistingSyncRecordFiles' {
+    It 'returns only the record files of the env that exist' {
+        $repo = Join-Path $TestDrive 'e.git'
+        $null = New-Item -ItemType Directory -Path (Join-Path $repo 'dcs-sync') -Force
+        [IO.File]::WriteAllText((Join-Path $repo 'dcs-sync\foo.txt'), 'x')
+        [IO.File]::WriteAllText((Join-Path $repo 'dcs-sync\bar.txt'), 'x')
+        @(Get-ExistingSyncRecordFiles 'foo' $repo) -join '|' | Should Be (Join-Path $repo 'dcs-sync\foo.txt')
+    }
+    It 'returns nothing when repo_path is empty, or the folder or its drive does not exist' {
+        $letter = @([char[]](90..68) | Where-Object { -not (Test-Path -LiteralPath "$($_):\") }) | Select-Object -First 1
+        @(Get-ExistingSyncRecordFiles 'foo' '').Count | Should Be 0
+        @(Get-ExistingSyncRecordFiles 'foo' (Join-Path $TestDrive 'gone.git')).Count | Should Be 0
+        @(Get-ExistingSyncRecordFiles 'foo' "$($letter):\r.git").Count | Should Be 0
     }
 }
