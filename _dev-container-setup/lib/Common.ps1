@@ -16,6 +16,19 @@ function Write-Info([string]$Text) { Write-Host "  $Text" }
 function Write-Note([string]$Text) { Write-Host "  [注意] $Text" -ForegroundColor Yellow }
 function Write-DryRun([string]$Text) { Write-Host "  [dry-run] $Text" -ForegroundColor DarkGray }
 
+# 「次の作業」（Show-NextSteps）: 印 [作業n] は Cyan、その行の文は White。続きの行は印の幅（半角 10 文字分）だけ字下げ。[注意] は Write-Note と同じ Yellow
+function Write-TaskHead([string]$Label, [string]$Text) {
+    Write-Host "  [$Label] " -ForegroundColor Cyan -NoNewline
+    Write-Host $Text -ForegroundColor White
+}
+function Write-TaskLine([string]$Text) { Write-Host ((' ' * 10) + $Text) }
+function Write-NoteLines([string[]]$Lines, [int]$Indent = 2) {
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $prefix = if ($i -eq 0) { (' ' * $Indent) + '[注意] ' } else { ' ' * ($Indent + 7) }
+        Write-Host ($prefix + $Lines[$i]) -ForegroundColor Yellow
+    }
+}
+
 # 何が起きたか（Message）と、次に何をすればよいか（Hint）を持たせて停止する
 function Stop-Setup {
     param(

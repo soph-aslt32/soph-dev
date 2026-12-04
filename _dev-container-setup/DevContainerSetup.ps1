@@ -361,25 +361,30 @@ function Read-DefaultDomains { return @(ConvertFrom-DefaultsText ([System.IO.Fil
 
 function Show-NextSteps([string]$Name, [string]$Mode, [string]$RepoName) {
     $dir = Get-EnvScriptDir $Name
-    Write-Step '開発環境の準備ができました。続けて次の作業をしてください（README の「作ったあとの作業」）'
-    Write-Info '1. Windows の VS Code のユーザーの設定（settings.json）に、次の 5 つがあることを確かめる（初めてのときだけ）:'
-    Write-Info '     "dev.containers.mountWaylandSocket": false,'
-    Write-Info '     "dev.containers.forwardWSLServices": false,'
-    Write-Info '     "dev.containers.executeInWSL": true,'
-    Write-Info '     "dev.containers.executeInWSLDistro": "dcs-base",'
-    Write-Info '     "dev.containers.cacheVolume": false'
-    Write-Info '2. %USERPROFILE%\.wslconfig の [wsl2] に guiApplications=false があり、hostFileSystemAccess=false の行が無いことを確かめる'
-    Write-Info '   （直したら、PowerShell で wsl --shutdown を実行する）。'
-    Write-Info '3. VS Code で開く: 次のファイルをダブルクリックし、右下の「Reopen in Container」を押す。'
-    Write-Info "     $dir\Code-$Name.cmd"
-    Write-Info "   コンテナの中の作業フォルダは $(Get-EnvWorkspaceDir $RepoName) です。"
-    Write-Info '   拡張機能が自動で入らなかったときは、拡張機能のビューの「Install」で入れてください（README）。'
-    Write-Info '4. コンテナのターミナルで claude を起動し、ログインする（開発環境ごとに別々にログインします）。'
-    Write-Info '   コンテナを止めるときは、VS Code のウィンドウを閉じます。docker start で直接起動しないでください（ファイアウォールが入りません）。'
+    Write-Step '開発環境の準備ができました。次の作業をしてください（README の 6 章）'
+    Write-TaskHead '作業1' 'Windows の VS Code のユーザーの設定に、次の 5 つがあるか確かめる'
+    Write-TaskLine '"dev.containers.mountWaylandSocket": false,'
+    Write-TaskLine '"dev.containers.forwardWSLServices": false,'
+    Write-TaskLine '"dev.containers.executeInWSL": true,'
+    Write-TaskLine '"dev.containers.executeInWSLDistro": "dcs-base",'
+    Write-TaskLine '"dev.containers.cacheVolume": false'
+    Write-TaskHead '作業2' '%USERPROFILE%\.wslconfig の [wsl2] を確かめる'
+    Write-TaskLine 'guiApplications=false があること'
+    Write-TaskLine 'hostFileSystemAccess=false の行が無いこと'
+    Write-TaskLine '（直したら、PowerShell で wsl --shutdown を実行する）'
+    Write-TaskHead '作業3' '次のファイルをダブルクリックし、右下の「Reopen in Container」を押す'
+    Write-TaskLine "$dir\Code-$Name.cmd"
+    Write-TaskLine "作業フォルダは $(Get-EnvWorkspaceDir $RepoName) です。"
+    Write-NoteLines @('拡張機能が入り終わるまで、ファイルを開かずに待つ', '（先に開くと、Python の補完などが効かないことがある）') 10
+    Write-TaskLine '自動で入らなかった拡張機能は、拡張機能のビューの「Install」で入れる'
+    Write-TaskHead '作業4' 'コンテナのターミナルで claude を起動し、ログインする'
+    Write-TaskLine 'コンテナを止めるときは、VS Code のウィンドウを閉じる'
+    Write-TaskLine '（docker start で直接起動しない。ファイアウォールが入らないため）'
     if ($Mode -eq 'LocalGit') {
-        Write-Info '5. Windows 側のリポジトリと同期するときは、次のファイルをダブルクリックします:'
-        Write-Info "     $dir\Sync-$Name.cmd"
-        Write-Info '   コミットする前に、作業フォルダで git config user.name・user.email を設定してください（--global は使いません。README）。'
+        Write-TaskHead '作業5' 'Windows 側と同期するときは、次のファイルをダブルクリックする'
+        Write-TaskLine "$dir\Sync-$Name.cmd"
+        Write-TaskLine 'コミットの前に、作業フォルダで user.name・user.email を設定する'
+        Write-TaskLine '（git config で設定する。--global は使わない）'
     }
 }
 
@@ -635,6 +640,7 @@ function Invoke-Update {
     }
     if ($script:DryRun) { Write-Ok 'ドライランが終わりました。何も変更していません。'; return }
     Write-Ok '更新が終わりました。'
+    if ($names.Count -gt 0) { Write-NoteLines @('作り直した開発環境を次に開いたときは、', '拡張機能が入り終わるまで、ファイルを開かずに待つ（README の 6.2）') }
 }
 
 # =============================================================================

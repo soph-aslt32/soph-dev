@@ -476,3 +476,109 @@ Describe 'Invoke-Delete (the drive of the repository is gone)' {
         Assert-MockCalled Invoke-BaseChange -Scope It -Times 1 -Exactly
     }
 }
+# 作る・やり直すのあとの「次の作業」（設計の 3。1 行は半角 80 文字分まで。パスの行は切らない）
+Describe 'Show-NextSteps' {
+    function Get-DisplayWidth([string]$Text) { $w = 0; foreach ($c in $Text.ToCharArray()) { if ([int]$c -ge 0x1100) { $w += 2 } else { $w += 1 } }; return $w }
+    Mock Write-Host { if ($NoNewline) { $script:cur += [string]$Object } else { $script:lines += ($script:cur + [string]$Object); $script:cur = '' } }
+    $localGit = @(
+        '',
+        '==> 開発環境の準備ができました。次の作業をしてください（README の 6 章）',
+        '  [作業1] Windows の VS Code のユーザーの設定に、次の 5 つがあるか確かめる',
+        '          "dev.containers.mountWaylandSocket": false,',
+        '          "dev.containers.forwardWSLServices": false,',
+        '          "dev.containers.executeInWSL": true,',
+        '          "dev.containers.executeInWSLDistro": "dcs-base",',
+        '          "dev.containers.cacheVolume": false',
+        '  [作業2] %USERPROFILE%\.wslconfig の [wsl2] を確かめる',
+        '          guiApplications=false があること',
+        '          hostFileSystemAccess=false の行が無いこと',
+        '          （直したら、PowerShell で wsl --shutdown を実行する）',
+        '  [作業3] 次のファイルをダブルクリックし、右下の「Reopen in Container」を押す',
+        '          C:\t\envs\foo\Code-foo.cmd',
+        '          作業フォルダは /workspaces/bar です。',
+        '          [注意] 拡張機能が入り終わるまで、ファイルを開かずに待つ',
+        '                 （先に開くと、Python の補完などが効かないことがある）',
+        '          自動で入らなかった拡張機能は、拡張機能のビューの「Install」で入れる',
+        '  [作業4] コンテナのターミナルで claude を起動し、ログインする',
+        '          コンテナを止めるときは、VS Code のウィンドウを閉じる',
+        '          （docker start で直接起動しない。ファイアウォールが入らないため）',
+        '  [作業5] Windows 側と同期するときは、次のファイルをダブルクリックする',
+        '          C:\t\envs\foo\Sync-foo.cmd',
+        '          コミットの前に、作業フォルダで user.name・user.email を設定する',
+        '          （git config で設定する。--global は使わない）')
+    Context 'a short folder' {
+        Mock Get-EnvScriptDir { 'C:\t\envs\foo' }
+        It 'shows the next steps of LocalGit mode, with [作業5]' {
+            $script:lines = @(); $script:cur = ''
+            Show-NextSteps 'foo' 'LocalGit' 'bar'
+            $script:lines -join "`n" | Should Be ($localGit -join "`n")
+        }
+        It 'shows the next steps of GitHub mode, without [作業5]' {
+            $script:lines = @(); $script:cur = ''
+            Show-NextSteps 'foo' 'GitHub' 'bar'
+            $script:lines -join "`n" | Should Be ($localGit[0..20] -join "`n")
+        }
+        It 'keeps every line within 80 columns' {
+            $script:lines = @(); $script:cur = ''
+            Show-NextSteps 'foo' 'LocalGit' 'bar'
+            @($script:lines | Where-Object { (Get-DisplayWidth $_) -gt 80 }).Count | Should Be 0
+        }
+        It 'colors the labels Cyan and the note Yellow' {
+            Show-NextSteps 'foo' 'LocalGit' 'bar'
+            Assert-MockCalled Write-Host -Scope It -Times 5 -Exactly -ParameterFilter { $Object -match '^  \[作業[1-5]\] $' -and $ForegroundColor -eq 'Cyan' }
+            Assert-MockCalled Write-Host -Scope It -Times 2 -Exactly -ParameterFilter { $ForegroundColor -eq 'Yellow' }
+        }
+    }
+    Context 'a deep folder and a 32-character name' {
+        # モックの中からも見えるよう、$script: に置く（Wizard.Tests.ps1 の $script:events と同じ）
+        $script:deep = 'C:\Users\someone\Documents\a-very-long-folder-name-for-the-tools\_dev-container-setup\envs\abcdefghijklmnopqrstuvwxyz012345'
+        Mock Get-EnvScriptDir { $script:deep }
+        It 'prints the script path whole on one line, even when it is longer than 80 columns' {
+            $script:lines = @(); $script:cur = ''
+            Show-NextSteps 'abcdefghijklmnopqrstuvwxyz012345' 'GitHub' 'bar'
+            @($script:lines) -contains "          $($script:deep)\Code-abcdefghijklmnopqrstuvwxyz012345.cmd" | Should Be $true
+        }
+    }
+}
+# 更新のあと: 作り直した開発環境を次に開いたときの注意（設計の 3）
+Describe 'Invoke-Update (the note about the extensions)' {
+    Mock Write-Step {}
+    Mock Write-Info {}
+    Mock Write-Ok {}
+    Mock Write-DryRun {}
+    Mock Write-NoteLines {}
+    Mock Assert-EnvNotRunning {}
+    Mock Read-WizardYesNo { $true }
+    Mock Copy-ToBase {}
+    Mock Invoke-BaseSetup {}
+    Mock Stop-Base {}
+    Mock Test-Base { $true }
+    Mock Build-DcsImage {}
+    Mock Test-EnvHasRelay { $false }
+    Mock Remove-EnvContainer {}
+    Mock Start-EnvContainer { '' }
+    Mock Test-Env { $true }
+    Mock Invoke-BaseChange {}
+    Context 'one env' {
+        Mock Get-EnvNames { @('foo') }
+        It 'tells to wait for the extensions when it rebuilt envs' {
+            $script:DryRun = $false
+            Invoke-Update
+            Assert-MockCalled Write-NoteLines -Scope It -Times 1 -Exactly -ParameterFilter {
+                ($Lines -join '|') -eq '作り直した開発環境を次に開いたときは、|拡張機能が入り終わるまで、ファイルを開かずに待つ（README の 6.2）' }
+        }
+        It 'does not tell it in a dry run' {
+            $script:DryRun = $true
+            try { Invoke-Update } finally { $script:DryRun = $false }
+            Assert-MockCalled Write-NoteLines -Scope It -Times 0 -Exactly
+        }
+    }
+    Context 'no env' {
+        Mock Get-EnvNames { @() }
+        It 'does not tell it when there was no env' {
+            $script:DryRun = $false
+            Invoke-Update
+            Assert-MockCalled Write-NoteLines -Scope It -Times 0 -Exactly
+        }
+    }
+}
