@@ -117,6 +117,18 @@ Describe 'Forwarding' -Tag Integration {
     }
 }
 
+# 土台が Ready であること（Describe 'Base'）を前提にする
+Describe 'Notify' -Tag Integration {
+    It 'writes the notification state files from the hook events (dcs-notify-hook)' {
+        Copy-ToBase
+        Build-DcsImage -Refresh
+        $r = Invoke-ImageTest (Join-Path $PSScriptRoot 'container\notify-hook.test.sh')
+        if ($r.Code -ne 0) { Write-Host $r.Text; Write-Host $r.Error }
+        $r.Code | Should Be 0
+        $r.Text.TrimEnd() | Should Match 'PASS$'
+    }
+}
+
 # 土台が Ready で、イメージがあること（Describe 'Base'・'Image'）を前提にする。
 # 試しの開発環境 itest を作る。itest は Task 9・11 でも使うので残す（片付けはユーザーが行う）
 Describe 'Env' -Tag Integration {

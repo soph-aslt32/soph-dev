@@ -1,0 +1,17 @@
+{
+  "name": "dcs-notify",
+  "publisher": "dcs-local",
+  "displayName": "dcs 通知（Claude Code の承認待ち・完了）",
+  "description": "dev-container-setup の開発環境で、Claude Code の会話が承認待ち・回答待ち・完了・エラーになったら知らせる。",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.150.0" },
+  "extensionKind": ["ui"],
+  "main": "./src/extension.js",
+  "activationEvents": ["onStartupFinished", "onUri"],
+  "contributes": {
+    "commands": [
+      { "command": "dcsNotify.pickSession", "title": "dcs 通知: この窓の Claude Code の会話" },
+      { "command": "dcsNotify.showLog", "title": "dcs 通知: ログを開く" }
+    ]
+  }
+}

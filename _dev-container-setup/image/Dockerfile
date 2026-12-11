@@ -50,6 +50,7 @@ COPY --chmod=644 firewall-domains.txt /etc/dcs/firewall-domains.txt
 COPY --chmod=644 managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 claude-settings.json /usr/local/share/dcs/claude-settings.json
 COPY --chmod=755 statusline.sh /usr/local/share/dcs/statusline.sh
+COPY --chmod=755 dcs-notify-hook.sh /usr/local/share/dcs/dcs-notify-hook.sh
 COPY --chmod=644 gitconfig /etc/gitconfig
 COPY --chmod=440 sudoers-dcs-firewall /etc/sudoers.d/dcs-firewall
 COPY --chmod=755 delzonei.sh /usr/local/bin/delzonei

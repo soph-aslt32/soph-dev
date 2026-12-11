@@ -3,3 +3,6 @@
 
 # 開発環境ごとに生成する Windows 側のスクリプト（Code-<名前>.cmd・Sync-<名前>.cmd・Sync-<名前>.ps1）
 envs/
+
+# 通知の拡張の VSIX（notify-extension\Build-Vsix.ps1 が作る。使う PC ごとに作る）
+notify-extension/out/

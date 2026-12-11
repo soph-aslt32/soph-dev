@@ -5,5 +5,34 @@
     "command": "bash /usr/local/share/dcs/statusline.sh",
     "refreshInterval": 30
   },
-  "tui": "fullscreen"
+  "tui": "fullscreen",
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh UserPromptSubmit > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "PermissionRequest": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh PermissionRequest > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "AskUserQuestion|ExitPlanMode", "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh PreToolUse > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh PostToolUse > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh PostToolUseFailure > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh Stop > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh StopFailure > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "SessionStart": [
+      { "matcher": "startup|clear|resume", "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh SessionStart > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "bash /usr/local/share/dcs/dcs-notify-hook.sh SessionEnd > /dev/null 2>&1; exit 0", "timeout": 5 }] }
+    ]
+  }
 }
