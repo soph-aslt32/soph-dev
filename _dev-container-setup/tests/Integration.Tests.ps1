@@ -40,6 +40,16 @@ Describe 'Image' -Tag Integration {
         Build-DcsImage -Refresh
         Test-DcsImageExists | Should Be $true
     }
+    It 'has the extensions of image\extensions.txt, and leaves nothing else of the VS Code server (D59)' {
+        $want = @(ConvertFrom-ExtensionsText ([IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\image\extensions.txt'), [Text.Encoding]::UTF8)))
+        $r = Invoke-InBase -User dcs -ArgList @('docker', 'run', '--rm', '--pull', 'never', '--network', 'none', 'dcs-image', 'jq', '-r', '.[].identifier.id', '/home/dev/.vscode-server/extensions/extensions.json') -CaptureError
+        if ($r.Code -ne 0) { Write-Host $r.Error }
+        $r.Code | Should Be 0
+        $got = @(ConvertTo-Lines $r.Text)
+        @($want | Where-Object { $got -notcontains $_ }) -join ', ' | Should Be ''
+        # サーバーの CLI が作るデータのフォルダと、一時の一覧は残さない
+        (Invoke-InBase -User dcs -ArgList @('docker', 'run', '--rm', '--pull', 'never', '--network', 'none', 'dcs-image', 'bash', '-c', 'test ! -e /home/dev/.vscode-server/data && test ! -e /tmp/dcs-extensions.txt') -CaptureError).Code | Should Be 0
+    }
     It 'places ~/.claude/settings.json as the preferences merged with the guard (dcs-settings)' {
         $r = Invoke-ImageTest (Join-Path $PSScriptRoot 'container\dcs-settings.test.sh')
         if ($r.Code -ne 0) { Write-Host $r.Text; Write-Host $r.Error }
@@ -134,7 +144,7 @@ Describe 'Notify' -Tag Integration {
 Describe 'Env' -Tag Integration {
     It 'creates the env, and it passes the checks from outside and inside' {
         Build-DcsImage
-        New-EnvFiles 'itest' 'GitHub' 'itest-repo' @('pypi.org') @()
+        New-EnvFiles 'itest' 'GitHub' 'itest-repo' @('pypi.org')
         # 注文書を書き直したので、コンテナを作り直す（devcontainer up は、名札の合う古いコンテナをそのまま使うため。
         # ウィザードの「やり直す」「更新」と同じ）
         Remove-EnvContainer 'itest'
@@ -231,7 +241,7 @@ Describe 'LocalGit' -Tag Integration {
     It 'makes the env and copies the Windows repository into it (-Initialize)' {
         $null = Invoke-TestGit @('init', '-q', '--bare', '--initial-branch=main', $bare)
         Add-WinCommit 'init'
-        New-EnvFiles $lg 'LocalGit' 'r' @() @() -RepoPath $bare
+        New-EnvFiles $lg 'LocalGit' 'r' @() -RepoPath $bare
         Start-EnvContainer $lg | Should Match '^[0-9a-f]{64}$'
         Test-EnvOutside $lg 'LocalGit' | Should Be $true
         Write-EnvScripts $lg 'LocalGit' $bare

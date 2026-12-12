@@ -53,8 +53,8 @@ function ConvertTo-JsonString([string]$Text) {
     return '"' + $e + '"'
 }
 
-# 値（文字列・真偽値・配列・順序付きの連想配列）を、2 文字の字下げ・LF の JSON にする。
-# 注文書は利用者が VS Code で開いて読むので、PowerShell 5.1 の ConvertTo-Json（字下げが崩れる）は使わない
+# 値（文字列・真偽値・順序付きの連想配列）を、2 文字の字下げ・LF の JSON にする（土台の env.json。D56）。
+# PowerShell 5.1 の ConvertTo-Json は字下げが崩れるので使わない
 function ConvertTo-JsonText($Value, [int]$Depth = 0) {
     $pad = '  ' * ($Depth + 1)
     $end = '  ' * $Depth
@@ -65,11 +65,6 @@ function ConvertTo-JsonText($Value, [int]$Depth = 0) {
         if ($Value.Count -eq 0) { return '{}' }
         $items = @(foreach ($k in $Value.Keys) { $pad + (ConvertTo-JsonString $k) + ': ' + (ConvertTo-JsonText $Value[$k] ($Depth + 1)) })
         return "{`n" + ($items -join ",`n") + "`n$end}"
-    }
-    if ($Value -is [System.Collections.IList]) {
-        if ($Value.Count -eq 0) { return '[]' }
-        $items = @(foreach ($v in $Value) { $pad + (ConvertTo-JsonText $v ($Depth + 1)) })
-        return "[`n" + ($items -join ",`n") + "`n$end]"
     }
     throw "JSON にできない値です: $($Value.GetType().FullName)"
 }
@@ -83,7 +78,7 @@ function ConvertFrom-ExtensionsText([string]$Text) {
         $s = $line.TrimEnd("`r").Trim()
         if ($s -eq '' -or $s.StartsWith('#')) { continue }
         if ($s -cnotmatch '^[A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9][A-Za-z0-9.-]*$') {
-            Stop-Setup "extensions.txt の $n 行目（$(Format-Safe $s)）は、拡張機能の ID の形ではありません。" @('「発行者.名前」の形（例: ms-python.python）で、1 行に 1 つ書いてください。')
+            Stop-Setup "image\extensions.txt の $n 行目（$(Format-Safe $s)）は、拡張機能の ID の形ではありません。" @('「発行者.名前」の形（例: ms-python.python）で、1 行に 1 つ書いてください。')
         }
         if (-not $ids.Contains($s)) { $ids.Add($s) }
     }
@@ -99,7 +94,6 @@ function New-DevcontainerJson {
         [Parameter(Mandatory = $true)][string]$Name,
         [Parameter(Mandatory = $true)][ValidateSet('GitHub', 'LocalGit')][string]$Mode,
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$RepoName,
-        [string[]]$Extensions = @(),
         [string]$TemplatePath = ''
     )
     $p = Get-EnvPaths $Name
@@ -111,7 +105,8 @@ function New-DevcontainerJson {
     } else {
         $second = "source=$($p.Relay),target=/relay.git,type=bind"
     }
-    # 文字列の中に入る値（JSON のエスケープをして、前後の " を除いたもの）と、値そのものとして入る拡張機能の一覧
+    # 文字列の中に入る値（JSON のエスケープをして、前後の " を除いたもの）。VS Code の拡張機能の一覧は入れない
+    # （基本の拡張機能はイメージに入っている。一覧があると、イメージに無いものを VS Code がつないだあとで入れる。D59）
     $inString = @{
         '__ENV_NAME__'      = $Name
         '__NETWORK__'       = $p.Network
@@ -123,8 +118,6 @@ function New-DevcontainerJson {
     }
     $values = @{}
     foreach ($k in $inString.Keys) { $s = ConvertTo-JsonString $inString[$k]; $values[$k] = $s.Substring(1, $s.Length - 2) }
-    # 拡張機能の一覧は、ひな形の customizations.vscode の中（字下げ 6 文字）の値になる
-    $values['__EXTENSIONS__'] = ConvertTo-JsonText @($Extensions | Where-Object { $_ }) 3
 
     $text = [System.IO.File]::ReadAllText($TemplatePath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF).Replace("`r`n", "`n")
     $text = ((@($text -split "`n") | Where-Object { $_ -notmatch '^\s*//' }) -join "`n")
@@ -138,6 +131,12 @@ function New-DevcontainerJson {
     try { $parsed = ConvertFrom-Json -InputObject $json } catch {
         Stop-Setup '注文書のひな形（templates\devcontainer.json.tmpl）から作った注文書が、JSON として読めません。' @(
             'コメントは // で始まる行だけが使えます。足した行の最後のカンマと、" の付け忘れを確かめてください。', $hint)
+    }
+    # VS Code の拡張機能の一覧は書かせない（D59）。一覧があると、イメージに無いものを VS Code がつないだあとで入れ、
+    # 再読み込みのたびに入れ直して、動いている拡張機能のファイルを消す（DEV.md の 1.3）
+    if ($null -ne (Get-PropertyValue (Get-PropertyValue (Get-PropertyValue $parsed 'customizations') 'vscode') 'extensions')) {
+        Stop-Setup '注文書のひな形に、VS Code の拡張機能の一覧（customizations.vscode.extensions）は書けません。' @(
+            '基本の拡張機能は、ツールのフォルダの image\extensions.txt に書いてください（イメージに入ります）。開発環境ごとに足すものは、コンテナのウィンドウの拡張機能のビューで入れてください。', $hint)
     }
     # 動くプログラムを変える環境変数は書かせない（N1）。containerEnv（と remoteEnv）の PATH はイメージの PATH を置き換え、
     # Claude が書けるフォルダが前に来ると、起動のときの処理や検証で Claude のものが動く（D52 が外れる）
@@ -165,8 +164,8 @@ $script:ForbiddenEnvNames = @('PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT
 
 # 注文書のひな形から注文書を作れるかを、決まった値で先に確かめる（誤りがあれば止める）。「作る」「やり直す」で、
 # 値を聞く前・何かを作る前に、ひな形の誤りを見つけるため（M4）。$TemplatePath はテストのため
-function Assert-DevcontainerTemplate([string[]]$Extensions = @(), [string]$TemplatePath = '') {
-    $null = New-DevcontainerJson -Name 'check' -Mode 'GitHub' -RepoName 'check' -Extensions $Extensions -TemplatePath $TemplatePath
+function Assert-DevcontainerTemplate([string]$TemplatePath = '') {
+    $null = New-DevcontainerJson -Name 'check' -Mode 'GitHub' -RepoName 'check' -TemplatePath $TemplatePath
 }
 
 # 開発環境の土台のフォルダを消すコマンド（土台の dcs で動かす）。work/ に書き込みの無いフォルダ（chmod -w したものや、

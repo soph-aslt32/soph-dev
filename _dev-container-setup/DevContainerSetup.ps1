@@ -356,7 +356,8 @@ function Test-Env([string]$Name, [string]$Mode) {
     return ($outside -and $inside)
 }
 
-function Read-Extensions { return @(ConvertFrom-ExtensionsText ([System.IO.File]::ReadAllText((Join-Path $script:ToolRoot 'extensions.txt'), [System.Text.Encoding]::UTF8))) }
+# image\extensions.txt を、土台に置くとき（Copy-ToBase）と同じ決まり（BOM なし・LF・UTF-8）で読む。値を聞く前に止めるため（M4）
+function Read-Extensions { return @(ConvertFrom-ExtensionsText ((New-Object System.Text.UTF8Encoding($false)).GetString((Get-LfBytes (Join-Path $script:ToolRoot 'image\extensions.txt'))))) }
 function Read-DefaultDomains { return @(ConvertFrom-DefaultsText ([System.IO.File]::ReadAllText((Join-Path $script:ToolRoot 'defaults.conf'), [System.Text.Encoding]::UTF8))) }
 
 function Show-NextSteps([string]$Name, [string]$Mode, [string]$RepoName) {
@@ -375,8 +376,8 @@ function Show-NextSteps([string]$Name, [string]$Mode, [string]$RepoName) {
     Write-TaskHead '作業3' '次のファイルをダブルクリックし、右下の「Reopen in Container」を押す'
     Write-TaskLine "$dir\Code-$Name.cmd"
     Write-TaskLine "作業フォルダは $(Get-EnvWorkspaceDir $RepoName) です。"
-    Write-NoteLines @('拡張機能が入り終わるまで、ファイルを開かずに待つ', '（先に開くと、Python の補完などが効かないことがある）') 10
-    Write-TaskLine '自動で入らなかった拡張機能は、拡張機能のビューの「Install」で入れる'
+    Write-TaskLine '開発環境ごとの拡張機能は、拡張機能のビューの「Install」で入れる'
+    Write-TaskLine '（コンテナを作り直すと消える。README の 6.2）'
     Write-TaskHead '作業4' 'コンテナのターミナルで claude を起動し、ログインする'
     Write-TaskLine 'コンテナを止めるときは、VS Code のウィンドウを閉じる'
     Write-TaskLine '（docker start で直接起動しない。ファイアウォールが入らないため）'
@@ -393,9 +394,9 @@ function Show-NextSteps([string]$Name, [string]$Mode, [string]$RepoName) {
 # =============================================================================
 
 function Invoke-Create([string]$BaseState) {
-    # 注文書のひな形と extensions.txt の誤りは、値を聞く前に見つける（M4）
-    $extensions = Read-Extensions
-    Assert-DevcontainerTemplate $extensions
+    # 注文書のひな形と image\extensions.txt の誤りは、値を聞く前に見つける（M4。作るときはイメージを作り得る。D59）
+    $null = Read-Extensions
+    Assert-DevcontainerTemplate
     Write-Step '開発環境の名前を決めます'
     $name = Read-WizardValue -Title '開発環境の名前' -Help @(
         '半角英小文字・数字・ハイフンだけで、32 文字以内（先頭と末尾はハイフン以外。例: myapp）。') -Validate { param($v) Test-EnvNameValue $v }
@@ -432,7 +433,7 @@ function Invoke-Create([string]$BaseState) {
     try {
         $repoPath = ''
         if ($null -ne $lg) { $repoPath = $lg.RepoPath }
-        New-EnvFiles $name $mode $repoName $domains $extensions -RepoPath $repoPath
+        New-EnvFiles $name $mode $repoName $domains -RepoPath $repoPath
         $null = Start-EnvContainer $name
         if ($mode -eq 'GitHub') { Invoke-GitHubSetup $name $gh }
         if ($mode -eq 'LocalGit') { Write-EnvScripts $name $mode $lg.RepoPath; Invoke-SyncScript $name @('-Initialize') }
@@ -453,9 +454,9 @@ function Invoke-Create([string]$BaseState) {
 }
 
 function Invoke-Redo {
-    # 注文書のひな形と extensions.txt の誤りは、値を聞く前に見つける（M4）
-    $extensions = Read-Extensions
-    Assert-DevcontainerTemplate $extensions
+    # 注文書のひな形と image\extensions.txt の誤りは、値を聞く前に見つける（M4。イメージが無ければ、やり直すでも作る。D59）
+    $null = Read-Extensions
+    Assert-DevcontainerTemplate
     Write-Step 'やり直す開発環境を選びます'
     $name = Read-EnvName @(Get-EnvNames) 'やり直す'
     Assert-EnvNotRunning @($name)
@@ -522,7 +523,7 @@ function Invoke-Redo {
 
     Copy-ToBase
     Build-DcsImage
-    New-EnvFiles $name $mode $repoName $domains $extensions -RepoPath $repoPath
+    New-EnvFiles $name $mode $repoName $domains -RepoPath $repoPath
     # 注文書を書き直したので、コンテナを作り直す（devcontainer up は、名札の合う古いコンテナをそのまま使うため）
     Remove-EnvContainer $name
     $null = Start-EnvContainer $name
@@ -604,6 +605,8 @@ function Invoke-Update {
     $names = @(Get-EnvNames)
     Write-Step '更新します（土台の Ubuntu と Docker Engine、Dev Containers CLI、イメージ、各開発環境のコンテナ）'
     Assert-EnvNotRunning $names
+    # 更新は必ずイメージを作るので、image\extensions.txt の誤りは、聞く前・何かを変える前に見つける（M4。D59）
+    $null = Read-Extensions
     if ($names.Count -gt 0) { Write-Info "作り直す開発環境: $($names -join '、')（work/ とボリュームはそのまま）" }
     $ok = Read-WizardYesNo '更新を始めますか？' @('Docker Hub から、イメージのベース（ubuntu:26.04）を取り直します。数分から十数分かかります。') $true
     if (-not $ok) { Write-Info '中止しました。何も変更していません。'; return }
@@ -640,7 +643,6 @@ function Invoke-Update {
     }
     if ($script:DryRun) { Write-Ok 'ドライランが終わりました。何も変更していません。'; return }
     Write-Ok '更新が終わりました。'
-    if ($names.Count -gt 0) { Write-NoteLines @('作り直した開発環境を次に開いたときは、', '拡張機能が入り終わるまで、ファイルを開かずに待つ（README の 6.2）') }
 }
 
 # =============================================================================

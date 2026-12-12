@@ -496,9 +496,8 @@ Describe 'Show-NextSteps' {
         '  [作業3] 次のファイルをダブルクリックし、右下の「Reopen in Container」を押す',
         '          C:\t\envs\foo\Code-foo.cmd',
         '          作業フォルダは /workspaces/bar です。',
-        '          [注意] 拡張機能が入り終わるまで、ファイルを開かずに待つ',
-        '                 （先に開くと、Python の補完などが効かないことがある）',
-        '          自動で入らなかった拡張機能は、拡張機能のビューの「Install」で入れる',
+        '          開発環境ごとの拡張機能は、拡張機能のビューの「Install」で入れる',
+        '          （コンテナを作り直すと消える。README の 6.2）',
         '  [作業4] コンテナのターミナルで claude を起動し、ログインする',
         '          コンテナを止めるときは、VS Code のウィンドウを閉じる',
         '          （docker start で直接起動しない。ファイアウォールが入らないため）',
@@ -516,17 +515,17 @@ Describe 'Show-NextSteps' {
         It 'shows the next steps of GitHub mode, without [作業5]' {
             $script:lines = @(); $script:cur = ''
             Show-NextSteps 'foo' 'GitHub' 'bar'
-            $script:lines -join "`n" | Should Be ($localGit[0..20] -join "`n")
+            $script:lines -join "`n" | Should Be ($localGit[0..19] -join "`n")
         }
         It 'keeps every line within 80 columns' {
             $script:lines = @(); $script:cur = ''
             Show-NextSteps 'foo' 'LocalGit' 'bar'
             @($script:lines | Where-Object { (Get-DisplayWidth $_) -gt 80 }).Count | Should Be 0
         }
-        It 'colors the labels Cyan and the note Yellow' {
+        It 'colors the labels Cyan, and shows no note' {
             Show-NextSteps 'foo' 'LocalGit' 'bar'
             Assert-MockCalled Write-Host -Scope It -Times 5 -Exactly -ParameterFilter { $Object -match '^  \[作業[1-5]\] $' -and $ForegroundColor -eq 'Cyan' }
-            Assert-MockCalled Write-Host -Scope It -Times 2 -Exactly -ParameterFilter { $ForegroundColor -eq 'Yellow' }
+            Assert-MockCalled Write-Host -Scope It -Times 0 -Exactly -ParameterFilter { $ForegroundColor -eq 'Yellow' }
         }
     }
     Context 'a deep folder and a 32-character name' {
@@ -540,13 +539,83 @@ Describe 'Show-NextSteps' {
         }
     }
 }
-# 更新のあと: 作り直した開発環境を次に開いたときの注意（設計の 3）
-Describe 'Invoke-Update (the note about the extensions)' {
+# 基本の拡張機能の一覧は、ツールのフォルダの image\extensions.txt（D59）
+Describe 'Read-Extensions' {
+    It 'reads image\extensions.txt of the tool folder' {
+        $saved = $script:ToolRoot
+        try {
+            $script:ToolRoot = $TestDrive
+            $null = New-Item -ItemType Directory -Force (Join-Path $TestDrive 'image')
+            [IO.File]::WriteAllText((Join-Path $TestDrive 'image\extensions.txt'), "# c`nx.y`n", (New-Object Text.UTF8Encoding($false)))
+            (Read-Extensions) -join '|' | Should Be 'x.y'
+        } finally { $script:ToolRoot = $saved }
+    }
+    # 土台に置くとき（Copy-ToBase）と同じ決まりで、値を聞く前に止める（M4。メモ帳などで保存し直したとき）
+    It 'stops on a CRLF image\extensions.txt, as Copy-ToBase would' {
+        $saved = $script:ToolRoot
+        try {
+            $script:ToolRoot = $TestDrive
+            $null = New-Item -ItemType Directory -Force (Join-Path $TestDrive 'image')
+            [IO.File]::WriteAllText((Join-Path $TestDrive 'image\extensions.txt'), "x.y`r`n", (New-Object Text.UTF8Encoding($false)))
+            { Read-Extensions } | Should Throw 'CRLF'
+        } finally { $script:ToolRoot = $saved }
+    }
+    It 'stops on an image\extensions.txt with a BOM, as Copy-ToBase would' {
+        $saved = $script:ToolRoot
+        try {
+            $script:ToolRoot = $TestDrive
+            $null = New-Item -ItemType Directory -Force (Join-Path $TestDrive 'image')
+            [IO.File]::WriteAllText((Join-Path $TestDrive 'image\extensions.txt'), "x.y`n", (New-Object Text.UTF8Encoding($true)))
+            { Read-Extensions } | Should Throw 'BOM'
+        } finally { $script:ToolRoot = $saved }
+    }
+}
+# 作るときはイメージを作り得るので、image\extensions.txt の誤りは、値を聞く前に見つける（M4）
+Describe 'Invoke-Create (checks image\extensions.txt first)' {
+    Mock Write-Step {}
+    Mock Read-Extensions { Stop-Setup 'bad extensions' }
+    Mock Assert-DevcontainerTemplate {}
+    Mock Read-WizardValue { throw 'asked' }
+    It 'stops before it asks anything' {
+        { Invoke-Create 'Ready' } | Should Throw 'bad extensions'
+        Assert-MockCalled Read-WizardValue -Scope It -Times 0 -Exactly
+    }
+}
+# やり直すも、イメージが無ければ作るので、image\extensions.txt の誤りは、値を聞く前に見つける（M4）
+Describe 'Invoke-Redo (checks image\extensions.txt first)' {
+    Mock Write-Step {}
+    Mock Read-Extensions { Stop-Setup 'bad extensions' }
+    Mock Assert-DevcontainerTemplate {}
+    Mock Get-EnvNames { @('foo') }
+    Mock Read-EnvName { throw 'asked' }
+    It 'stops before it asks anything' {
+        { Invoke-Redo } | Should Throw 'bad extensions'
+        Assert-MockCalled Read-EnvName -Scope It -Times 0 -Exactly
+    }
+}
+# 更新は必ずイメージを作るので、image\extensions.txt の誤りは、聞く前・何かを変える前に見つける（M4）
+Describe 'Invoke-Update (checks image\extensions.txt first)' {
+    Mock Write-Step {}
+    Mock Write-Info {}
+    Mock Assert-EnvNotRunning {}
+    Mock Get-EnvNames { @() }
+    Mock Read-Extensions { Stop-Setup 'bad extensions' }
+    Mock Read-WizardYesNo { throw 'asked' }
+    Mock Copy-ToBase {}
+    It 'stops before it asks or changes anything' {
+        { Invoke-Update } | Should Throw 'bad extensions'
+        Assert-MockCalled Read-WizardYesNo -Scope It -Times 0 -Exactly
+        Assert-MockCalled Copy-ToBase -Scope It -Times 0 -Exactly
+    }
+}
+# 更新の画面の表示: 作り直す開発環境の一覧を出す。拡張機能が入り終わるまで待つ案内は出さない（D59 でやめた）
+Describe 'Invoke-Update (messages)' {
+    Mock Read-Extensions { @() }
     Mock Write-Step {}
     Mock Write-Info {}
     Mock Write-Ok {}
     Mock Write-DryRun {}
-    Mock Write-NoteLines {}
+    Mock Write-Host {}
     Mock Assert-EnvNotRunning {}
     Mock Read-WizardYesNo { $true }
     Mock Copy-ToBase {}
@@ -559,26 +628,11 @@ Describe 'Invoke-Update (the note about the extensions)' {
     Mock Start-EnvContainer { '' }
     Mock Test-Env { $true }
     Mock Invoke-BaseChange {}
-    Context 'one env' {
-        Mock Get-EnvNames { @('foo') }
-        It 'tells to wait for the extensions when it rebuilt envs' {
-            $script:DryRun = $false
-            Invoke-Update
-            Assert-MockCalled Write-NoteLines -Scope It -Times 1 -Exactly -ParameterFilter {
-                ($Lines -join '|') -eq '作り直した開発環境を次に開いたときは、|拡張機能が入り終わるまで、ファイルを開かずに待つ（README の 6.2）' }
-        }
-        It 'does not tell it in a dry run' {
-            $script:DryRun = $true
-            try { Invoke-Update } finally { $script:DryRun = $false }
-            Assert-MockCalled Write-NoteLines -Scope It -Times 0 -Exactly
-        }
-    }
-    Context 'no env' {
-        Mock Get-EnvNames { @() }
-        It 'does not tell it when there was no env' {
-            $script:DryRun = $false
-            Invoke-Update
-            Assert-MockCalled Write-NoteLines -Scope It -Times 0 -Exactly
-        }
+    Mock Get-EnvNames { @('foo', 'bar') }
+    It 'lists the envs it rebuilds, and does not tell to wait for the extensions (D59)' {
+        $script:DryRun = $false
+        Invoke-Update
+        Assert-MockCalled Write-Info -Scope It -Times 1 -Exactly -ParameterFilter { $Text -eq '作り直す開発環境: foo、bar（work/ とボリュームはそのまま）' }
+        Assert-MockCalled Write-Host -Scope It -Times 0 -Exactly -ParameterFilter { $ForegroundColor -eq 'Yellow' }
     }
 }

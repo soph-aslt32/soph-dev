@@ -34,12 +34,12 @@ Describe 'Get-EnvWorkspaceDir' {
     }
 }
 Describe 'New-DevcontainerJson' {
-    $g = New-DevcontainerJson 'foo' 'GitHub' 'repo-a' @('a.b') | ConvertFrom-Json
-    $l = New-DevcontainerJson 'foo' 'LocalGit' 'repo-b' @() | ConvertFrom-Json
+    $g = New-DevcontainerJson 'foo' 'GitHub' 'repo-a' | ConvertFrom-Json
+    $l = New-DevcontainerJson 'foo' 'LocalGit' 'repo-b' | ConvertFrom-Json
     It 'runArgs' { $g.runArgs -join ' ' | Should Be '--network=dcs-foo --cap-add=NET_ADMIN --cap-add=NET_RAW --label=dcs=1 --label=dcs.env=foo' }
     It 'workspace' { $g.workspaceMount | Should Be 'source=/home/dcs/envs/foo/work,target=/workspaces/repo-a,type=bind'; $g.workspaceFolder | Should Be '/workspaces/repo-a'; $l.workspaceFolder | Should Be '/workspaces/repo-b' }
     It 'tells the scripts in the container where the workspace is' { $g.containerEnv.DCS_WORKSPACE | Should Be '/workspaces/repo-a'; @($g.containerEnv.PSObject.Properties).Count | Should Be 1 }
-    It 'rejects a bad repository name' { { New-DevcontainerJson 'foo' 'GitHub' '..' @() } | Should Throw }
+    It 'rejects a bad repository name' { { New-DevcontainerJson 'foo' 'GitHub' '..' } | Should Throw }
     It 'GitHub mounts' { $g.mounts -join '|' | Should Be 'source=dcs-foo-claude,target=/home/dev/.claude,type=volume|source=dcs-foo-git,target=/home/dev/.dcs-git,type=volume|source=/home/dcs/envs/foo/allowed-domains.txt,target=/etc/dcs/allowed-domains.txt,type=bind,readonly' }
     It 'LocalGit mounts' { $l.mounts -join '|' | Should Be 'source=dcs-foo-claude,target=/home/dev/.claude,type=volume|source=/home/dcs/envs/foo/relay.git,target=/relay.git,type=bind|source=/home/dcs/envs/foo/allowed-domains.txt,target=/etc/dcs/allowed-domains.txt,type=bind,readonly' }
     It 'users and commands' { $g.remoteUser | Should Be 'dev'; $g.containerUser | Should Be 'dev'; $g.updateRemoteUserUID | Should Be $false; $g.postStartCommand | Should Be '/usr/bin/sudo /usr/local/bin/init-firewall.sh'; $g.waitFor | Should Be 'postStartCommand'; $g.postAttachCommand | Should Be '/usr/local/bin/dcs-check-forwarding' }
@@ -53,55 +53,64 @@ Describe 'New-DevcontainerJson' {
         $s.'git.useIntegratedAskPass' | Should Be $false; $s.'github.gitAuthentication' | Should Be $false
         $s.'remote.containers.copyGitConfig' | Should Be $false; $s.'remote.containers.dockerCredentialHelper' | Should Be $false
         @($s.PSObject.Properties).Count | Should Be 8 }
-    It 'extensions' { @($g.customizations.vscode.extensions) -join '|' | Should Be 'a.b'; @($l.customizations.vscode.extensions).Count | Should Be 0 }
-    It 'LF only' { New-DevcontainerJson 'foo' 'GitHub' 'r' @() | Should Not Match "`r" }
+    It 'has no extensions list in customizations.vscode (D59)' {
+        @($g.customizations.vscode.PSObject.Properties.Name) -join '|' | Should Be 'settings'
+        @($l.customizations.vscode.PSObject.Properties.Name) -join '|' | Should Be 'settings'
+    }
+    It 'LF only' { New-DevcontainerJson 'foo' 'GitHub' 'r' | Should Not Match "`r" }
 }
 # 注文書は、ツールのフォルダの templates\devcontainer.json.tmpl（利用者が読める・決まった場所を変えられる）から作る
 Describe 'New-DevcontainerJson (template)' {
     $shipped = [IO.File]::ReadAllText("$PSScriptRoot\..\templates\devcontainer.json.tmpl", [Text.Encoding]::UTF8)
     function Write-Template([string]$Text) { $f = Join-Path $TestDrive 't.tmpl'; [IO.File]::WriteAllText($f, $Text, (New-Object Text.UTF8Encoding($false))); return $f }
-    It 'drops the // comment lines of the template' { New-DevcontainerJson 'foo' 'GitHub' 'r' @() | Should Not Match '(?m)^\s*//' }
+    It 'the template of the tool has no __EXTENSIONS__ marker (D59)' { $shipped | Should Not Match '__EXTENSIONS__' }
+    It 'drops the // comment lines of the template' { New-DevcontainerJson 'foo' 'GitHub' 'r' | Should Not Match '(?m)^\s*//' }
     It 'uses what the user added in the place the template allows' {
         $t = $shipped -replace '(?m)^(\s*)"dev\.containers\.copyGitConfig"', ('$1"editor.fontSize": 15,' + "`n" + '$1"dev.containers.copyGitConfig"')
-        $j = New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template $t) | ConvertFrom-Json
+        $j = New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template $t) | ConvertFrom-Json
         $j.customizations.vscode.settings.'editor.fontSize' | Should Be 15
         $j.customizations.vscode.settings.'github.gitAuthentication' | Should Be $false
     }
-    It 'refuses an unknown marker' { { New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template ($shipped -replace 'dcs-image', '__IMAGE__')) } | Should Throw '__IMAGE__' }
-    It 'refuses a template without a marker the tool needs' { { New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template ($shipped -replace '__DOMAINS_FILE__', '/tmp/x')) } | Should Throw '__DOMAINS_FILE__' }
-    It 'refuses a template that does not make JSON' { { New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template ($shipped -replace '"image": "dcs-image",', '"image": "dcs-image",,')) } | Should Throw 'devcontainer.json.tmpl' }
-    It 'does not replace a marker that comes from a value' { (New-DevcontainerJson 'foo' 'GitHub' '__ENV_NAME__' @() | ConvertFrom-Json).workspaceFolder | Should Be '/workspaces/__ENV_NAME__' }
+    It 'refuses an unknown marker' { { New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template ($shipped -replace 'dcs-image', '__IMAGE__')) } | Should Throw '__IMAGE__' }
+    It 'refuses a template without a marker the tool needs' { { New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template ($shipped -replace '__DOMAINS_FILE__', '/tmp/x')) } | Should Throw '__DOMAINS_FILE__' }
+    It 'refuses a template that does not make JSON' { { New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template ($shipped -replace '"image": "dcs-image",', '"image": "dcs-image",,')) } | Should Throw 'devcontainer.json.tmpl' }
+    It 'does not replace a marker that comes from a value' { (New-DevcontainerJson 'foo' 'GitHub' '__ENV_NAME__' | ConvertFrom-Json).workspaceFolder | Should Be '/workspaces/__ENV_NAME__' }
     # 動くプログラムを変える環境変数は、注文書に書かせない（N1。PATH の前に Claude が書けるフォルダが来ると、C1 と同じ形に戻る）
     It 'refuses <n> in containerEnv (N1)' -TestCases @(@{n = 'PATH'}, @{n = 'LD_PRELOAD'}, @{n = 'LD_LIBRARY_PATH'}, @{n = 'LD_AUDIT'}, @{n = 'BASH_ENV'}, @{n = 'SHELLOPTS'}, @{n = 'BASHOPTS'}, @{n = 'PS4'}) {
         param($n)
         $t = $shipped -replace '(?m)^(\s*)"DCS_WORKSPACE"', ('$1"' + $n + '": "/workspaces/r/.venv/bin",' + "`n" + '$1"DCS_WORKSPACE"')
-        { New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template $t) } | Should Throw "、$n は書けません"
+        { New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template $t) } | Should Throw "、$n は書けません"
     }
     # 環境変数の名前の形でないもの（"PATH=…" や、bash の関数を差し替える BASH_FUNC_…%%）も止める（m2）
     It 'refuses a name that is not the shape of a variable name: <n> (m2)' -TestCases @(@{n = 'PATH=/home/dev/.local/bin:/usr/bin'}, @{n = 'BASH_FUNC_curl%%'}) {
         param($n)
         $t = $shipped -replace '(?m)^(\s*)"DCS_WORKSPACE"', ('$1"' + $n + '": ":/bin",' + "`n" + '$1"DCS_WORKSPACE"')
-        { New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template $t) } | Should Throw "「$n」"
+        { New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template $t) } | Should Throw "「$n」"
+    }
+    # 拡張機能の一覧は書かせない（D59。一覧があると、イメージに無いものを VS Code がつないだあとで入れ、再読み込みのたびに入れ直して、動いている拡張機能のファイルを消す）
+    It 'refuses an extensions list in customizations.vscode (D59)' {
+        $t = $shipped -replace '(?m)^(\s*)"settings": \{', ('$1"extensions": ["ms-python.python"],' + "`n" + '$1"settings": {')
+        { New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template $t) } | Should Throw 'customizations.vscode.extensions'
     }
     It 'refuses PATH in remoteEnv too (N1)' {
         $t = $shipped -replace '(?m)^(\s*)"containerEnv"', ('$1"remoteEnv": { "PATH": "$${containerEnv:PATH}:/x" },' + "`n" + '$1"containerEnv"')
-        { New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template $t) } | Should Throw '、PATH は書けません'
+        { New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template $t) } | Should Throw '、PATH は書けません'
     }
     # ENV は、アプリの変数の名前としてありうるので止めない（m4。読むのは対話の sh だけ）
     It 'allows other variables in containerEnv: <n>' -TestCases @(@{n = 'MY_SETTING'}, @{n = 'ENV'}) {
         param($n)
         $t = $shipped -replace '(?m)^(\s*)"DCS_WORKSPACE"', ('$1"' + $n + '": "1",' + "`n" + '$1"DCS_WORKSPACE"')
-        (New-DevcontainerJson 'foo' 'GitHub' 'r' @() -TemplatePath (Write-Template $t) | ConvertFrom-Json).containerEnv.$n | Should Be '1'
+        (New-DevcontainerJson 'foo' 'GitHub' 'r' -TemplatePath (Write-Template $t) | ConvertFrom-Json).containerEnv.$n | Should Be '1'
     }
 }
 # ひな形の誤りは、何かを作る前（値を聞く前）に見つける（M4）
 Describe 'Assert-DevcontainerTemplate' {
     $shipped = [IO.File]::ReadAllText("$PSScriptRoot\..\templates\devcontainer.json.tmpl", [Text.Encoding]::UTF8)
-    It 'passes the template of the tool' { { Assert-DevcontainerTemplate @('a.b') } | Should Not Throw }
+    It 'passes the template of the tool' { { Assert-DevcontainerTemplate } | Should Not Throw }
     It 'stops on a broken template' {
         $f = Join-Path $TestDrive 'broken.tmpl'
         [IO.File]::WriteAllText($f, ($shipped -replace '"image": "dcs-image",', '"image": "dcs-image",,'), (New-Object Text.UTF8Encoding($false)))
-        { Assert-DevcontainerTemplate @() -TemplatePath $f } | Should Throw 'devcontainer.json.tmpl'
+        { Assert-DevcontainerTemplate -TemplatePath $f } | Should Throw 'devcontainer.json.tmpl'
     }
 }
 # 削除のときの、土台のフォルダの消し方（M3。work/ に書き込みの無いフォルダがあっても消す）
@@ -138,7 +147,7 @@ Describe 'ConvertFrom-GitConfigText' {
 }
 Describe 'ConvertFrom-ExtensionsText' {
     It 'parses' { (ConvertFrom-ExtensionsText "# x`r`nms-python.python`r`n`r`nrust-lang.rust-analyzer`r`n") -join '|' | Should Be 'ms-python.python|rust-lang.rust-analyzer' }
-    It 'throws on bad id with line number' { { ConvertFrom-ExtensionsText "ok.one`nbad id`n" } | Should Throw '2' }
+    It 'names image\extensions.txt and the line number in the error' { { ConvertFrom-ExtensionsText "ok.one`nbad id`n" } | Should Throw 'image\extensions.txt の 2 行目' }
 }
 Describe 'ConvertFrom-UpResultText' {
     $id = 'a' * 64

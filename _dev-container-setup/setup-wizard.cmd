@@ -6,7 +6,7 @@ rem  its setup, delete it, only verify it, or update everything)
 rem  and the values it needs. Nothing you type (including the
 rem  GitHub PAT) is saved to a file on Windows. Only the default
 rem  of the allowed domains is read from defaults.conf, and the
-rem  VS Code extensions from extensions.txt, in this folder.
+rem  VS Code extensions from image\extensions.txt, in this folder.
 rem
 rem  Double-click this file in Explorer (or run it from
 rem  PowerShell / Command Prompt). It takes no arguments.

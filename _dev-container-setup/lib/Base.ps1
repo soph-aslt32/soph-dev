@@ -259,6 +259,7 @@ function Build-DcsImage {
     if ($code -ne 0) {
         Stop-Setup "イメージ（$($script:ImageName)）を作れませんでした（終了コード $code）。" @(
             '上に表示されたメッセージを確かめてください（ネットワークにつながっているか、など）。',
+            'image\extensions.txt の拡張機能が入らなかったときは、表示された ID の行を確かめてください（Marketplace から無くなった、名前の誤り、など）。',
             '原因を取り除いてから、もう一度実行してください。')
     }
     Write-Ok "イメージ（$($script:ImageName)）を作りました。"

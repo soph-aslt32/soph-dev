@@ -4,7 +4,7 @@
     // "editor.fontFamily": "'VL Gothic'",
     // "editor.fontFamily": "'Juisee HWNF', 'Fluent Emoji Color'",
     "editor.fontFamily": "'Pending Mono HWNF', 'Pending Mono NF', 'Pending Mono HW'",
-    "terminal.integrated.fontSize": 16,
+    "terminal.integrated.fontSize": 14,
     "editor.fontSize": 14,
     // --------------
 

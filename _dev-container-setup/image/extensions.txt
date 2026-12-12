@@ -1,5 +1,7 @@
-# 開発環境のコンテナの VS Code に入れる拡張機能（dev-container-setup）。1 行に 1 つ、「発行者.名前」の形で書く。# の行はコメント。
-# 注文書（devcontainer.json）の customizations.vscode.extensions に入り、VS Code がコンテナにつながったときに入れる。
+# 全開発環境に共通の、コンテナの VS Code の基本の拡張機能（dev-container-setup。D59）。1 行に 1 つ、「発行者.名前」の形で書く。# の行はコメント。
+# イメージを作るとき（初めて使うとき・ウィザードの「更新」）に、イメージの ~/.vscode-server/extensions に入る。
+# 変えたら、ウィザードの「更新」で全開発環境に効く。
+# 開発環境ごとに足したいものは、コンテナのウィンドウの拡張機能のビューで入れる（やり直す・更新でコンテナを作り直すと消える）。
 # ほかの行の拡張機能パックの中身は書かない（パックと一緒に入る）。
 #   例: ms-python.python を書けば、Pylance・Python Debugger・Python Environments も入る。
 #   パックの中身と依存先は、VS Code の拡張機能のページの「拡張機能パック」「依存関係」で分かる。

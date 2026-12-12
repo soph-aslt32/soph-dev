@@ -4,8 +4,8 @@
 # 土台（dcs-base）の dcs が、Windows 側の lib/Base.ps1 の Build-DcsImage から作ります。
 #   docker build --label dcs=1 --build-arg DCS_UID=<土台の id -u dcs> -t dcs-image /opt/dcs/image
 # 前半が守りの部分（非 root のユーザー、sudo はファイアウォールだけ、ファイアウォール、managed settings、apt は https）、
-# 後半が道具の部分（Claude Code、git、uv、Rust、ステータスライン、delzonei）。
-# 実機での確かめ: VERIFY.md の V5（ベースのイメージ）、V6（Claude Code の入れ方）、V7（ファイアウォール）。
+# 後半が道具の部分（Claude Code、git、uv、Rust、ステータスライン、delzonei、VS Code の基本の拡張機能）。
+# 実機での確かめ: VERIFY.md の V5（ベースのイメージ）、V6（Claude Code の入れ方）、V7（ファイアウォール）、V24（基本の拡張機能）。
 # =============================================================================
 FROM ubuntu:26.04
 # コンテナのユーザー dev の UID。土台の dcs とそろえる（work/・relay.git/ を両方から読み書きするため）
@@ -80,6 +80,22 @@ RUN curl --proto '=https' --tlsv1.2 -LsSf https://astral.sh/uv/install.sh | env 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
         | sh -s -- -y --no-modify-path --profile default --default-toolchain stable \
     && rustc --version
+# VS Code の基本の拡張機能（image\extensions.txt。D59）。その時点の最新の安定版の VS Code サーバーを一時的に取ってきて、
+# ~/.vscode-server/extensions に入れる（版は書かない。使った版は、ビルドの記録に出す）。初めて開いたときから入っているので、VS Code はつないだあとで入れない
+COPY --chown=dev:dev extensions.txt /tmp/dcs-extensions.txt
+RUN case "$(uname -m)" in x86_64) cpu=x64 ;; aarch64) cpu=arm64 ;; *) echo "この CPU（$(uname -m)）の VS Code サーバーはありません。" >&2; exit 1 ;; esac \
+    && mapfile -t ids < <(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' /tmp/dcs-extensions.txt | grep -Ev '^(#|$)' || true) \
+    && if (( ${#ids[@]} > 0 )); then \
+         tmp="$(mktemp -d)" \
+         && curl -fsSL "https://update.code.visualstudio.com/latest/server-linux-${cpu}/stable" | tar -xz -C "$tmp" --strip-components=1 \
+         && echo "VS Code サーバー: $(jq -r .version "$tmp/package.json")（$(jq -r .commit "$tmp/product.json")）" \
+         && args=() && for id in "${ids[@]}"; do args+=(--install-extension "$id"); done \
+         && "$tmp/bin/code-server" --server-data-dir "$tmp/data" --extensions-dir /home/dev/.vscode-server/extensions "${args[@]}" \
+         && missing="$(jq -r --args '[.[].identifier.id | ascii_downcase] as $have | $ARGS.positional[] | select((ascii_downcase | IN($have[])) | not)' "${ids[@]}" < /home/dev/.vscode-server/extensions/extensions.json)" \
+         && { [[ -z $missing ]] || { echo "入らなかった拡張機能があります（image\\extensions.txt の行を確かめてください）: $missing" >&2; exit 1; }; } \
+         && rm -rf "$tmp"; \
+       else echo '[注意] image\extensions.txt に拡張機能が無いので、入れません。'; fi \
+    && rm -rf /tmp/dcs-extensions.txt /home/dev/.vscode-server/data
 
 # カスタマイズ（README の「カスタマイズ」）: ここに足してよい。コンテナのユーザー（dev）として道具を入れる RUN の行
 # （sudo は使えません）。イメージを作るときの通信は、コンテナのファイアウォールの対象外です（コンテナの中で使うときの

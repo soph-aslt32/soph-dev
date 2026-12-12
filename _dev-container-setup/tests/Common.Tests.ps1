@@ -77,8 +77,8 @@ Describe 'Invoke-Native' {
     }
 }
 
-# 「次の作業」の表示（設計の 3。印は Cyan、見出しは White、続きの行は印の幅だけ字下げ、[注意] は Yellow）
-Describe 'Write-TaskHead, Write-TaskLine and Write-NoteLines' {
+# 「次の作業」の表示（印は Cyan、見出しは White、続きの行は印の幅だけ字下げ）
+Describe 'Write-TaskHead and Write-TaskLine' {
     Mock Write-Host { if ($NoNewline) { $script:cur += [string]$Object } else { $script:lines += ($script:cur + [string]$Object); $script:cur = '' } }
     It 'prints the label in Cyan and the text in White, on one line' {
         $script:lines = @(); $script:cur = ''
@@ -92,16 +92,5 @@ Describe 'Write-TaskHead, Write-TaskLine and Write-NoteLines' {
         Write-TaskLine '続き'
         $script:lines -join '|' | Should Be '          続き'
         Assert-MockCalled Write-Host -Scope It -Times 1 -Exactly -ParameterFilter { [string]$ForegroundColor -eq '' }
-    }
-    It 'prints [注意] and its following lines in Yellow, the following lines under the text' {
-        $script:lines = @(); $script:cur = ''
-        Write-NoteLines @('一行目', '二行目') 10
-        $script:lines -join '|' | Should Be '          [注意] 一行目|                 二行目'
-        Assert-MockCalled Write-Host -Scope It -Times 2 -Exactly -ParameterFilter { $ForegroundColor -eq 'Yellow' }
-    }
-    It 'indents [注意] by 2, as Write-Note does, when no indent is given' {
-        $script:lines = @(); $script:cur = ''
-        Write-NoteLines @('a', 'b')
-        $script:lines -join '|' | Should Be '  [注意] a|         b'
     }
 }

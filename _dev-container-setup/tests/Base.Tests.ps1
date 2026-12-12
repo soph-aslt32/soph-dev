@@ -51,6 +51,18 @@ Describe 'Build-DcsImage (dry run)' {
     }
 }
 
+# イメージ作りが失敗したとき、基本の拡張機能（image\extensions.txt）の行も確かめるよう伝える（D59。Review Focus 2）
+Describe 'Build-DcsImage (failure)' {
+    It 'tells to check image\extensions.txt' {
+        Mock Write-Step {}
+        Mock Invoke-InBase { [pscustomobject]@{ Code = 0; Text = "1000`n"; Error = '' } }
+        Mock Start-Wsl { 1 }
+        $e = $null
+        try { Build-DcsImage -Refresh } catch { $e = $_.Exception }
+        @($e.Data['Hint']) -join "`n" | Should Match 'image\\extensions\.txt'
+    }
+}
+
 # 土台の検証。B2 は、/etc/wsl.conf を、Windows 側のツールの base\wsl.conf と比べる（土台に置いたファイルが古くても、正しく判定する）
 Describe 'Test-Base' {
     BeforeEach {

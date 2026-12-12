@@ -60,7 +60,6 @@ function New-EnvFiles {
         [Parameter(Mandatory = $true)][ValidateSet('GitHub', 'LocalGit')][string]$Mode,
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$RepoName,
         [string[]]$Domains = @(),
-        [string[]]$Extensions = @(),
         [string]$RepoPath = ''
     )
     $p = Get-EnvPaths $Name
@@ -75,7 +74,7 @@ function New-EnvFiles {
     }
     $r = Invoke-InBase -User dcs -ArgList (@('install', '-d', '-m', '755', '--') + $dirs) -CaptureError
     if ($r.Code -ne 0) { Stop-Setup "開発環境のフォルダ（$($p.Root)）を作れませんでした（終了コード $($r.Code)）。" @($r.Error.Trim()) }
-    Write-BaseFile $p.DevcontainerJson (New-DevcontainerJson $Name $Mode $RepoName $Extensions)
+    Write-BaseFile $p.DevcontainerJson (New-DevcontainerJson $Name $Mode $RepoName)
     Write-BaseFile $p.DomainsFile (New-DomainsFileText $Domains)
     Write-BaseFile $p.InfoFile (New-EnvInfoText $Mode $RepoPath)
     $n = Invoke-InBase -User dcs -ArgList @('docker', 'network', 'inspect', '--format', '{{.Name}}', $p.Network) -CaptureError
