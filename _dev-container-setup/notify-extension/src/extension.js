@@ -220,7 +220,7 @@ class Notifier {
   async pickSession() {
     const views = core.sortSessions(await this.views());
     if (!views.length) { vscode.window.showInformationMessage('この窓には、Claude Code の会話がありません。'); return; }
-    const items = views.map((v) => ({ label: `${core.ICON[v.state]} ${core.sessionName(v)}`, description: `${core.LABEL[v.state]}　ターミナル ${v.index || '?'}`, tag: v.tag }));
+    const items = views.map((v) => ({ label: core.pickLabel(v), description: `${core.LABEL[v.state]}　ターミナル ${v.index || '?'}`, tag: v.tag }));
     const sel = await vscode.window.showQuickPick(items, { placeHolder: `${this.env} の Claude Code の会話（選ぶとそのターミナルへ）` });
     if (sel) await this.openSession(sel.tag);
   }

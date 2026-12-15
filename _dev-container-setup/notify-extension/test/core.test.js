@@ -3,8 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  LABEL, ICON, ORDER, TAG_RE, parseEnvName, parseStateName, nextStates, diffStates, isWaiting, cleanTitle, mdEscape,
-  numberTerminals, sortSessions, sessionName, messageText, statusText, tooltipMarkdown, showLine, removeLine, removeGroupLine,
+  LABEL, ICON, ORDER, STATUS_ORDER, TAG_RE, parseEnvName, parseStateName, nextStates, diffStates, isWaiting, cleanTitle, mdEscape, escapeIcons,
+  numberTerminals, sortSessions, sessionName, messageText, statusText, tooltipMarkdown, pickLabel, showLine, removeLine, removeGroupLine,
   markActive, markInactive,
 } = require('../src/core');
 
@@ -15,6 +15,7 @@ const V = (tag, state, index, title = '', since = 0) => ({ tag, state, pid: inde
 
 test('the constants have the fixed values', () => {
   assert.deepEqual(ORDER, ['approval', 'question', 'error', 'done', 'running']);
+  assert.deepEqual(STATUS_ORDER, ['done', 'approval', 'question', 'running', 'error']);
   assert.deepEqual(LABEL, { approval: '承認待ち', question: '回答待ち', error: 'エラーで停止', done: '完了', running: '作業中' });
   assert.deepEqual(ICON, { approval: '$(shield)', question: '$(question)', error: '$(error)', done: '$(check)', running: '$(loading~spin)' });
   assert.ok(TAG_RE.test('0123456789ab') && !TAG_RE.test('0123456789AB') && !TAG_RE.test('0123456789abc'));
@@ -57,12 +58,37 @@ test('mdEscape neutralizes links and HTML in a title', () => {
   assert.ok(md.includes('\\<img src=x\\>'));
   assert.equal(mdEscape('a_b*c'), 'a\\_b\\*c');
 });
+test('escapeIcons puts a backslash before each icon syntax, even an escaped one', () => {
+  assert.equal(escapeIcons(String.raw`$(pwd) と $(loading~spin) と \$(gear) と $(a b) と $x`), String.raw`\$(pwd) と \$(loading~spin) と \\$(gear) と $(a b) と $x`);
+});
+test('mdEscape keeps icon syntax and entities in a title as text', () => {
+  assert.equal(mdEscape('$(pwd)'), String.raw`\\$\(pwd\)`);
+  assert.equal(mdEscape('a &lt; b'), String.raw`a \&lt; b`);
+});
+test('pickLabel shows the state icon and the title as text', () => {
+  assert.equal(pickLabel(V('a', 'running', 1, String.raw`$(pwd) と \$(gear)`)), String.raw`$(loading~spin) \$(pwd) と \\$(gear)`);
+  assert.equal(pickLabel(V('a', 'done', 3, '')), '$(check) ターミナル 3');
+});
 test('tooltipMarkdown lists the sessions in order, one line each, with a link to the terminal', () => {
   const md = tooltipMarkdown('ntest', [V('bbbbbbbbbbbb', 'running', 2, 'B'), V('aaaaaaaaaaaa', 'approval', 1, 'A')], 'dcsNotify.openSession');
   const args = encodeURIComponent(JSON.stringify(['aaaaaaaaaaaa']));
   assert.equal(md.split('  \n')[0], '**ntest** の Claude Code（押すとそのターミナルへ）');
   assert.equal(md.split('  \n')[1], `$(shield) 承認待ち　[A](command:dcsNotify.openSession?${args})　ターミナル 1`);
-  assert.ok(md.split('  \n')[2].startsWith('$(loading~spin) 作業中　[B]'));
+  assert.ok(md.split('  \n')[2].startsWith(String.raw`$(loading\~spin) 作業中　[B]`));
+});
+test('tooltipMarkdown has no bare ~ for any mix of states (marked turns a single ~ pair into strikethrough)', () => {
+  let seqs = [[]];
+  for (let n = 1; n <= 4; n++) {
+    seqs = seqs.flatMap((s) => ORDER.map((st) => [...s, st]));
+    for (const seq of seqs) {
+      const views = seq.map((st, i) => V(String(i).padStart(12, 'a'), st, i + 1, `✳ 題${i + 1}`, i));
+      const md = tooltipMarkdown('ntest', views, 'dcsNotify.openSession');
+      assert.ok(!md.replace(/\\[\s\S]/g, '').includes('~'), seq.join(','));
+      const lines = md.split('  \n');
+      assert.equal(lines.length, seq.length + 1, seq.join(','));
+      sortSessions(views).forEach((v, i) => assert.ok(lines[i + 1].startsWith(ICON[v.state].replace('~', String.raw`\~`) + ' '), seq.join(',')));
+    }
+  }
 });
 test('numberTerminals skips terminals without a process', () => assert.deepEqual([...numberTerminals([undefined, 10, -1, 20])], [[10, 1], [20, 2]]));
 test('sortSessions orders by state, then by since', () => {
@@ -84,10 +110,12 @@ test('messageText breaks link syntax in a title (VS Code turns [x](command:…) 
   const v = V('a', 'done', 1, '[詳細](command:workbench.action.quit)');
   assert.equal(messageText('ntest', v, [v]), 'ntest: 完了 — ［詳細］(command:workbench.action.quit)');
 });
-test('statusText counts the sessions in the fixed order, the running ones last', () => {
-  assert.equal(statusText([V('a', 'done', 1), V('b', 'approval', 2), V('c', 'done', 3), V('d', 'running', 4)]), '$(bell) 承認待ち 1・完了 2・作業中 1');
-  assert.equal(statusText([V('a', 'done', 1)]), '$(bell) 完了 1');
+test('statusText shows the icon, the state and the count of each state: done, approval, question, running, error', () => {
+  assert.equal(statusText([V('a', 'done', 1), V('b', 'approval', 2), V('c', 'done', 3), V('d', 'running', 4)]), '$(check) 完了 2 $(shield) 承認待ち 1 $(loading~spin) 作業中 1');
+  assert.equal(statusText([V('a', 'done', 1)]), '$(check) 完了 1');
   assert.equal(statusText([V('a', 'running', 1), V('b', 'running', 2)]), '$(loading~spin) 作業中 2');
+  assert.equal(statusText([V('a', 'approval', 1), V('b', 'question', 2), V('c', 'error', 3), V('d', 'done', 4), V('e', 'running', 5)]),
+    '$(check) 完了 1 $(shield) 承認待ち 1 $(question) 回答待ち 1 $(loading~spin) 作業中 1 $(error) エラーで停止 1');
   assert.equal(statusText([]), null);
 });
 test('markActive reports that the previous run did not end cleanly (VS Code crashed)', async () => {

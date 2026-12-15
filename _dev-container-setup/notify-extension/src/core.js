@@ -2,6 +2,8 @@
 'use strict';
 
 const ORDER = ['approval', 'question', 'error', 'done', 'running'];
+// ステータスバーの並び（左から。利用者の判断。2026-12-15）。ツールチップと選択の画面は ORDER の順
+const STATUS_ORDER = ['done', 'approval', 'question', 'running', 'error'];
 const LABEL = { approval: '承認待ち', question: '回答待ち', error: 'エラーで停止', done: '完了', running: '作業中' };
 const ICON = { approval: '$(shield)', question: '$(question)', error: '$(error)', done: '$(check)', running: '$(loading~spin)' };
 const TAG_RE = /^[0-9a-f]{12}$/;
@@ -72,7 +74,14 @@ function cleanTitle(text) {
   return out.join('');
 }
 
-function mdEscape(text) { return String(text).replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&'); }
+// アイコンの書き方（$(名前) と $(名前~修飾)。VS Code の iconNameExpression・iconModifierExpression と同じ）の前に \ を付け、
+// アイコンにさせない。前にすでに \ があっても付ける（VS Code は \ を 1 つ消すので、\$(gear) は \$(gear) と出る）。
+// VS Code 自身の escapeIcons は \ 付きを飛ばすので、それに合わせると \$(gear) の \ が消える（合わせない）
+function escapeIcons(text) { return String(text).replace(/\$\([A-Za-z0-9-]+(?:~[A-Za-z]+)?\)/g, '\\$&'); }
+
+// Markdown の記号と実体参照（&lt; など）をエスケープする。VS Code はアイコンを Markdown のあとで置き換えるので、
+// ( をエスケープしてもアイコンになる。先に escapeIcons をする（VS Code の MarkdownString.appendText と同じ順）
+function mdEscape(text) { return escapeIcons(text).replace(/[\\`*_{}[\]()#+\-.!|<>~&]/g, '\\$&'); }
 
 // 実際のプロセスがあるターミナルだけを、並び順に 1 から数える（pid -> 番号）
 function numberTerminals(pids) {
@@ -88,6 +97,9 @@ function sortSessions(views) {
 
 function sessionName(view) { return view.title || `ターミナル ${view.index || '?'}`; }
 
+// 選択の画面（ステータスバーを押したとき）の項目の名前。名前の欄はアイコンを描くので、タイトルの $(…) は文字のままにする
+function pickLabel(view) { return `${ICON[view.state]} ${escapeIcons(sessionName(view))}`; }
+
 // 窓の中の右下の通知の文。同じタイトル・同じ状態の要対応の会話がほかにあるときだけ、ターミナルの番号を足す。
 // VS Code は通知の文の [文字](command:… や https:…) をリンクにするので、タイトルの角かっこを全角にしてリンクにさせない
 function messageText(envName, view, views) {
@@ -101,17 +113,17 @@ function statusText(views) {
   if (!views.length) return null;
   const counts = {};
   for (const v of views) counts[v.state] = (counts[v.state] || 0) + 1;
-  // 要対応があれば、その件数（作業中も最後に足す）。無ければ作業中の件数だけ（利用者の判断。2026-12-11）
-  if (!ORDER.some((s) => s !== 'running' && counts[s])) return `$(loading~spin) 作業中 ${counts.running || 0}`;
-  const parts = ORDER.filter((s) => counts[s]).map((s) => `${LABEL[s]} ${counts[s]}`);
-  return `$(bell) ${parts.join('・')}`;
+  // 会話がある状態ごとに「アイコン 状態 件数」を並べる。要対応の有無で形を変えない（利用者の判断。2026-12-15）
+  return STATUS_ORDER.filter((s) => counts[s]).map((s) => `${ICON[s]} ${LABEL[s]} ${counts[s]}`).join(' ');
 }
 
+// VS Code は Markdown を HTML にしてからアイコン（$(…)）を置き換え、marked は ~ が 1 つずつでも取り消し線にする。
+// そのため、アイコンの ~（$(loading~spin)）は \~ にする（しないと、作業中が 2 件で 2 行にまたがる取り消し線になる）
 function tooltipMarkdown(envName, views, openCommand) {
   const lines = [`**${mdEscape(envName)}** の Claude Code（押すとそのターミナルへ）`];
   for (const v of sortSessions(views)) {
     const args = encodeURIComponent(JSON.stringify([v.tag]));
-    lines.push(`${ICON[v.state]} ${LABEL[v.state]}　[${mdEscape(sessionName(v))}](command:${openCommand}?${args})　ターミナル ${v.index || '?'}`);
+    lines.push(`${ICON[v.state].replace(/~/g, '\\~')} ${LABEL[v.state]}　[${mdEscape(sessionName(v))}](command:${openCommand}?${args})　ターミナル ${v.index || '?'}`);
   }
   return lines.join('  \n');
 }
@@ -134,7 +146,7 @@ function removeLine(envName, tag) { return `remove dcs-${envName} ${tag}`; }
 function removeGroupLine(envName) { return `removeGroup dcs-${envName}`; }
 
 module.exports = {
-  ORDER, LABEL, ICON, TAG_RE, parseEnvName, parseStateName, isWaiting, nextStates, diffStates, cleanTitle, mdEscape,
-  numberTerminals, sortSessions, sessionName, messageText, statusText, tooltipMarkdown, showLine, removeLine, removeGroupLine,
+  ORDER, STATUS_ORDER, LABEL, ICON, TAG_RE, parseEnvName, parseStateName, isWaiting, nextStates, diffStates, cleanTitle, mdEscape, escapeIcons,
+  numberTerminals, sortSessions, sessionName, pickLabel, messageText, statusText, tooltipMarkdown, showLine, removeLine, removeGroupLine,
   markActive, markInactive,
 };

@@ -62,7 +62,7 @@ Describe 'New-NotifyVsix' {
         $real = New-NotifyVsix "$PSScriptRoot\..\notify-extension" "$TestDrive\real"
         [xml]$m = (New-Object System.Text.UTF8Encoding($false)).GetString((Read-Vsix $real)['extension.vsixmanifest'])
         $id = $m.PackageManifest.Metadata.Identity
-        "$($id.Id) $($id.Publisher) $($id.Version)" | Should Be 'dcs-notify dcs-local 1.0.0'
+        "$($id.Id) $($id.Publisher) $($id.Version)" | Should Be 'dcs-notify dcs-local 1.0.1'
     }
 }
 
